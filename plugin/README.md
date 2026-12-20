@@ -1,0 +1,6 @@
+# ConnectWise PSA (Read-Only) Antigravity Plugin
+
+Bundles the ConnectWise PSA operational `SKILL.md`, read-only guardrails (`rules/AGENTS.md`), visual logo, and standalone MCP server template (`mcp_config.json`) for the ConnectWise PSA MCP server (`v4.3.0`, strictly read-only by default).
+
+- **MCP Server:** 68 model-visible (+ 1 app-only = 69 total) read-only tools by default covering all 1,734 ConnectWise `GET` endpoints (plus 12 opt-in dry-run/confirm/batch/rollback write & audit tools across 6 scopes ONLY when explicitly started with `--enable-writes`), Internal Monthly Executive Board Pack, Portfolio Profitability Matrix, Service Desk Scorecard, Billing Leakage Audit, Project Portfolio Health, Ticket Reopen/FCR & Expense audits, multi-vendor reconciliation + recovery history, Proactive KPI Anomaly Alerts, client-safe HTML/PDF QBR packs, SQLite L2 cache + RPM pacer, 21 workflow prompts with completions, 6 resources, 6 resource templates, and 35-view grouped-sidebar interactive MCP App dashboards (`ui://connectwise/dashboard.html`).
+- **Credentials:** Managed securely via macOS Keychain (`npm run setup-credentials` from the `connectwise-mcp` repository root) or `CONNECTWISE_*` environment variables.

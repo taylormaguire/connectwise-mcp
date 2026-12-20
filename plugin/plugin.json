@@ -1,0 +1,13 @@
+{
+  "name": "connectwise-psa",
+  "displayName": "ConnectWise PSA (Read-Only)",
+  "version": "4.3.0",
+  "description": "Enterprise-hardened ConnectWise PSA (Manage) toolkit (strictly read-only by default, with optional --enable-writes dry-run/confirm/batch/rollback mode): 35-view grouped-sidebar dashboards, Internal Executive Board Pack (HTML/PDF), Portfolio Profitability Matrix, Service Scorecard, Billing Leakage Audit, Project Portfolio Health, Ticket Reopen/FCR & Expense audits, multi-vendor reconciliation + history, Proactive KPI Anomaly Alerts, SQLite L2 cache + RPM pacer, and full 1,734-endpoint GET access.",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "Run a Monthly Billing Leakage Sweep across unagreed free work, DoNotBill vendor additions, expired agreements, and uninvoiced products",
+    "Run a Portfolio Agreement Profitability Matrix to surface underwater vs. star managed contracts",
+    "Generate a 30-day Service Desk & Technician Scorecard (Kill Rate, Same-Day Fix, SLA & Utilization)",
+    "Check Proactive KPI Anomaly Alerts and audit recent ticket reopens & First-Contact Resolution"
+  ]
+}

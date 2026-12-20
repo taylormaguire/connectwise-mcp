@@ -1,0 +1,37 @@
+name: CI — Read-Only Security, Typecheck, Build & Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Verify strictly read-only GET invariant
+        run: npm run verify:readonly
+
+      - name: Typecheck backend & strict DOM UI
+        run: |
+          npm run typecheck
+          npx tsc --ignoreConfig --noEmit --target ES2022 --module ESNext --moduleResolution Bundler --lib ES2022,DOM --strict --skipLibCheck ui/dashboard.ts
+
+      - name: Build MCP App UI & server
+        run: npm run build
+
+      - name: Run full Vitest suite
+        run: npm test

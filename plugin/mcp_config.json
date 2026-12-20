@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "connectwise": {
+      "command": "node",
+      "args": ["/path/to/connectwise-mcp/dist/index.js"]
+    }
+  }
+}

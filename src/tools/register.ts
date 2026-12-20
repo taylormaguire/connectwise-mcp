@@ -1,0 +1,200 @@
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { ConnectWiseReadOnlyClient } from '../api/client.js';
+import { ConnectWiseEntityResolver } from '../api/resolver.js';
+import {
+  ConnectWiseWriteClient,
+  parseWriteScopes,
+  type WriteScope,
+} from '../api/write-client.js';
+import { ConnectWiseCatalog } from '../catalog/index.js';
+import { registerPrompts } from '../prompts/register.js';
+import { registerResources } from '../resources/register.js';
+import { LocalInsightsStore } from '../storage/snapshots.js';
+import { registerAnalyticsTools } from './analytics.js';
+import { registerAuditTools } from './audits.js';
+import { registerBoardPackTool } from './board-pack.js';
+import { registerCuratedTools } from './curated.js';
+import { registerDiscoveryTools } from './discovery.js';
+import { registerDomainTools } from './domains.js';
+import { registerExecutiveTools } from './executive.js';
+import { registerInsightsTools } from './insights.js';
+import { registerIntelligenceTools } from './intelligence.js';
+import { registerOperationsTools } from './operations.js';
+import { registerQbrTools } from './qbr.js';
+import { registerReconciliationTools } from './reconciliation.js';
+import { registerScorecardTools } from './scorecards.js';
+import { resolveAllowedTools } from './toolsets.js';
+import { registerUtilityTools } from './utilities.js';
+import { registerWriteTools } from './writes.js';
+
+export interface CreateServerOptions {
+  catalog?: ConnectWiseCatalog;
+  client?: ConnectWiseReadOnlyClient;
+  store?: LocalInsightsStore;
+  /**
+   * Optional toolset profile filter ("full", "core", "service", "finance", "ops",
+   * "executive", or comma-separated combinations like "core,finance").
+   */
+  toolset?: string;
+  /**
+   * Allow in-session `cw_switch_profile` mutations (true for single-user stdio;
+   * disabled automatically in multi-client Streamable HTTP mode).
+   */
+  allowProfileSwitch?: boolean;
+  /**
+   * Explicitly unlock opt-in non-destructive write tools (strictly FALSE by default).
+   */
+  enableWrites?: boolean;
+  /**
+   * Comma-separated write scopes ("notes,time", "notes,time,tickets,agreements", or "all").
+   * Defaults to "notes,time" when enableWrites is true.
+   */
+  writeScopes?: string;
+  /**
+   * Optional dedicated Keychain profile for write operations (defaults to active profile).
+   */
+  writeProfile?: string;
+  /**
+   * Optional pre-constructed ConnectWiseWriteClient (used by tests & shared HTTP mode).
+   */
+  writeClient?: ConnectWiseWriteClient;
+}
+
+/**
+ * Wraps McpServer.registerTool so toolset filtering applies uniformly across
+ * all tool modules without modifying every individual registration call.
+ */
+function withToolsetFilter(
+  server: McpServer,
+  allowedTools: Set<string> | undefined
+): { target: McpServer; registeredTools: string[] } {
+  const registeredTools: string[] = [];
+  const origRegister = server.registerTool.bind(server);
+
+  const proxy = new Proxy(server, {
+    get(target, prop, receiver) {
+      if (prop === 'registerTool') {
+        return (name: string, config: unknown, cb: unknown) => {
+          if (
+            allowedTools &&
+            !allowedTools.has(name) &&
+            !(name === 'cw_app_export_table' && allowedTools.has('cw_open_dashboard'))
+          ) {
+            return undefined;
+          }
+          registeredTools.push(name);
+          return (origRegister as (n: string, c: unknown, fn: unknown) => unknown)(
+            name,
+            config,
+            cb
+          );
+        };
+      }
+      return Reflect.get(target, prop, receiver);
+    },
+  });
+
+  return { target: proxy, registeredTools };
+}
+
+export function createConnectWiseMcpServer(options: CreateServerOptions = {}): {
+  server: McpServer;
+  catalog: ConnectWiseCatalog;
+  client: ConnectWiseReadOnlyClient;
+  writeClient?: ConnectWiseWriteClient;
+  resolver: ConnectWiseEntityResolver;
+  store: LocalInsightsStore;
+  registeredTools: string[];
+} {
+  const catalog = options.catalog ?? ConnectWiseCatalog.loadDefault();
+  const store = options.store ?? new LocalInsightsStore();
+  const client = options.client ?? new ConnectWiseReadOnlyClient({ catalog, persistentStore: store });
+  client.attachPersistentStore(store);
+  const resolver = new ConnectWiseEntityResolver(client);
+  const allowedTools = resolveAllowedTools(options.toolset);
+  const effectiveToolset = (options.toolset ?? process.env.CONNECTWISE_TOOLSET ?? 'full').trim() || 'full';
+
+  // Strictly OFF by default — requires explicit opt-in via options.enableWrites or CONNECTWISE_ENABLE_WRITES=true
+  const writesEnabled =
+    options.writeClient !== undefined ||
+    options.enableWrites === true ||
+    (options.enableWrites !== false &&
+      process.env.CONNECTWISE_ENABLE_WRITES?.trim().toLowerCase() === 'true');
+
+  let writeClient: ConnectWiseWriteClient | undefined;
+  if (writesEnabled) {
+    if (options.writeClient) {
+      writeClient = options.writeClient;
+    } else {
+      const scopes: Set<WriteScope> = parseWriteScopes(
+        options.writeScopes ?? process.env.CONNECTWISE_WRITE_SCOPES
+      );
+      writeClient = new ConnectWiseWriteClient({
+        scopes,
+        writeProfile: options.writeProfile ?? process.env.CONNECTWISE_WRITE_PROFILE,
+        defaultApiVersion: catalog.apiVersion,
+        store,
+      });
+    }
+  }
+
+  const writeInstructions = writeClient
+    ? ` Controlled write mode is OPT-IN ENABLED for scopes [${[...writeClient.scopes].join(', ')}] ONLY (POST/PATCH; zero DELETE). ` +
+      'Every write tool defaults to dryRun=true — ALWAYS preview the diff with the user first before re-calling with dryRun=false and confirmToken.'
+    : ' Write operations against ConnectWise (POST/PUT/PATCH/DELETE) are strictly disabled by default.';
+
+  const server = new McpServer(
+    {
+      name: 'connectwise-psa-readonly',
+      version: '4.3.0',
+    },
+    {
+      instructions:
+        'Enterprise-hardened ConnectWise PSA (Manage) MCP server covering all 1,734 GET endpoints ' +
+        'with 35-view grouped-sidebar interactive MCP App dashboards, Internal Executive Board Pack, Portfolio Agreement Profitability Matrix, Service Desk Scorecard ' +
+        '(Kill Rate, Same-Day Fix, Utilization), Billing Leakage Audit, Project Portfolio Health, Ticket Reopen & FCR Audit, ' +
+        'Expense Audit, multi-vendor Pax8/M365/EDR/Backup/RMM reconciliation & recovery history, Proactive KPI Anomaly Alerts, ' +
+        'client-safe QBR pack generation, SQLite L2 metadata cache + RPM token-bucket pacer, and MCP progress/completions/templates. ' +
+        'Use cw_open_dashboard for the visual workspace; use composite analytics & audit tools over manual pagination; ' +
+        'and use cw_search_endpoints -> cw_describe_endpoint -> cw_get / cw_count for any other ConnectWise GET endpoint.' +
+        writeInstructions,
+    }
+  );
+
+  const { target, registeredTools } = withToolsetFilter(server, allowedTools);
+
+  registerDiscoveryTools(target, catalog, client);
+  registerCuratedTools(target, client);
+  registerDomainTools(target, client, resolver);
+  registerAnalyticsTools(target, client, resolver);
+  registerIntelligenceTools(target, client, resolver, allowedTools);
+  registerExecutiveTools(target, client, resolver);
+  registerOperationsTools(target, client, resolver);
+  registerReconciliationTools(target, client, store);
+  registerQbrTools(target, client, resolver);
+  registerInsightsTools(target, client, resolver, store, {
+    allowProfileSwitch: options.allowProfileSwitch,
+  });
+  registerScorecardTools(target, client, resolver);
+  registerAuditTools(target, client, resolver);
+  registerBoardPackTool(target, client, resolver, store);
+  if (writeClient) {
+    // Register enabled write tools without toolset exclusion (gated strictly by --write-scopes)
+    const { target: writeTarget, registeredTools: writeRegistered } = withToolsetFilter(
+      server,
+      undefined
+    );
+    registerWriteTools(writeTarget, client, writeClient, resolver, store);
+    registeredTools.push(...writeRegistered);
+  }
+  registerUtilityTools(target, catalog, client, resolver, {
+    toolset: effectiveToolset,
+    getToolCount: () => registeredTools.length,
+    store,
+    writeClient,
+  });
+  registerPrompts(server, resolver);
+  registerResources(server, client, resolver);
+
+  return { server, catalog, client, ...(writeClient ? { writeClient } : {}), resolver, store, registeredTools };
+}

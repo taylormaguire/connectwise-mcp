@@ -1,0 +1,78 @@
+# Changelog
+
+All notable changes to the ConnectWise PSA MCP Server (`connectwise-mcp`) are documented in this file.
+
+## [4.3.0] — 2026-12-19
+
+### Added
+- **Batch Reconciliation Plan & Apply (`cw_batch_reconciliation_update`, scope `agreements`):** Consolidates up to 25 `update_addition` and `create_addition` actions into a single financial-impact dry-run preview (`totalMonthlyRevenueDelta`, `totalMonthlyCostDelta`, per-item diffs) protected by a single-use HMAC batch token (`cwbatch_...`). Executes sequentially with per-item `_info.lastUpdated` optimistic concurrency verification and per-item SQLite `write_audit_log` + rollback entries.
+- **One-Click Safe Rollback (`cw_rollback_write`):** Reads saved `_rollback` inverse-PATCH metadata from local SQLite `write_audit_log` for any executed `PATCH` write (`cw_update_ticket`, `cw_update_project_ticket`, `cw_apply_reconciliation_update`, or patched items in `cw_batch_reconciliation_update`), verifies active scope and `_info.lastUpdated` optimistic concurrency, previews the revert diff (`dryRun: true`), and restores prior field values on confirm.
+- **Three Final Safe Opt-In Write Tools (zero `DELETE`/`PUT`):**
+  - `cw_update_project_ticket` (`tickets` scope): safe JSON Patch updates for project tickets with optimistic concurrency and rollback capture.
+  - `cw_create_schedule_entry` (`schedule` scope): schedules dispatch calendar entries while automatically checking `GET /schedule/entries` for overlapping member bookings during dry-run.
+  - `cw_create_expense_entry` (`expenses` scope): records expense entries with positive-amount validation and mandatory audit notes.
+- **Write-Aware Dashboard UI (`ui/dashboard.ts`):** Completely hidden in default read-only mode. When `--enable-writes` is active, displays an amber `Write Mode: <scopes>` header badge, unlocks the **Write Audit** workspace tab (`cw_write_audit_log`), and adds a two-step **Preview Dry-Run Note → Confirm & Post Internal Note** composer inside the Ticket Slide-Over Drawer (when `notes` scope is enabled).
+- **Release Packaging:** Added `CHANGELOG.md` and explicit `package.json` `files` manifest (`dist`, `README.md`, `CHANGELOG.md`, `plugin`).
+
+### Changed
+- Expanded `VALID_WRITE_SCOPES` to 6 scopes (`notes`, `time`, `tickets`, `agreements`, `schedule`, `expenses`) while keeping `DEFAULT_WRITE_SCOPES = ['notes', 'time']` and keeping writes **strictly OFF by default** (`69` read-only tools, `0` write tools).
+- `cw_write_audit_log` now returns interactive dashboard metadata (`_view: 'write_audit_log'`) and `rollbackEligible` indicators on executed `PATCH` entries.
+- `cw_open_dashboard` includes `writeMode` status (`{ enabled: false }` by default) so the UI dynamically adapts without hardcoding write actions.
+
+## [4.2.0] — 2026-12-19
+
+### Added
+- **Isolated Opt-In Controlled Write Layer (strictly OFF by default):** Dedicated `ConnectWiseWriteClient` (`src/api/write-client.ts`) enforcing strict `POST`/`PATCH` route allowlists (zero `DELETE`/`PUT`), per-scope gating (`--enable-writes`, `--write-scopes`, `--write-profile`), optional `CONNECTWISE_WRITE_ALLOWED_HOSTS` sandbox host guard, mandatory `dryRun: true` default, single-use payload-bound HMAC `confirmToken` (5-minute TTL), `_info.lastUpdated` optimistic concurrency, and mandatory bearer auth in HTTP write mode.
+- **SQLite `write_audit_log` & Initial 6 Write Tools (`src/tools/writes.ts`):** `cw_write_audit_log`, `cw_add_ticket_note`, `cw_add_project_note`, `cw_create_time_entry`, `cw_create_ticket`, `cw_update_ticket`, and `cw_apply_reconciliation_update`.
+- **Installer Write Support:** Added `--enable-writes`, `--write-scopes`, and `--write-profile` flags to `npm run install-client`.
+
+## [4.1.0] — 2026-12-19
+
+### Added
+- **Internal Monthly Executive Board Pack (`cw_executive_board_pack`):** Generates confidential internal leadership printable HTML/PDF decks combining Profitability Matrix, Billing Leakage, Service Scorecard, Project Portfolio Health, AR Aging, Renewals, and Proactive Anomaly Alerts.
+- **35-View Grouped-Sidebar Dashboard Overhaul:** Reorganized the MCP App UI into 5 collapsible workspace groups with CSV drag-and-drop reconciliation and live progress bar.
+- **Expanded Client Installer & macOS Scheduler:** Added `cursor`, `windsurf`, and `vscode` installer targets plus native macOS `launchd` scheduler CLI (`npm run install-schedule`) for automated daily KPI snapshots and morning/weekly Slack/Teams digests.
+
+## [4.0.0] — 2026-12-19
+
+### Added
+- **Autonomous Read-Only PSA Audits:** `cw_billing_leakage_audit`, `cw_project_portfolio_health`, `cw_ticket_reopen_audit`, and `cw_expense_audit`.
+- **Multi-Vendor Reconciliation Presets & History:** Presets for Pax8, M365 GDAP, SentinelOne, Huntress, Datto/Cove Backup, and RMM Endpoints vs. Active Configurations, plus longitudinal recovery tracking (`cw_reconciliation_history`).
+- **Proactive KPI Anomaly Alerts & Webhooks:** `cw_anomaly_alerts` plus SSRF-hardened Slack Block Kit / Teams Adaptive Card / Discord CLI webhooks (`src/cli/webhook.ts`).
+- **Performance & Protocol Upgrades:** Persistent SQLite L2 metadata cache (`metadata_cache`), smooth `TokenBucketPacer` (`CONNECTWISE_MAX_RPM`), MCP `notifications/progress`, `completion/complete` autocomplete, `connectwise://agreement/{id}` resource template, static CI read-only verifier (`npm run verify:readonly`), and GitHub Actions CI workflow.
+
+## [3.6.0] — 2026-12-19
+
+### Added
+- **Executive BI Tools:** `cw_agreement_profitability_matrix` (portfolio EHR, Tool COGS, Labor Cost, Gross Margin %) and `cw_service_scorecard` (Kill Rate, Same-Day Resolution, Fast-Touch %, SLA, Utilization & Hygiene %).
+- **Enterprise Security & Performance Hardening:** Parallel `lastPage` pagination, shared `429` fast-fail circuit breaker, `redirect: 'manual'` origin/base-path checks, percent-encoded path traversal blocking, formula-injection-safe CSV, `0700`/`0600` `O_NOFOLLOW` writes, and hardened Streamable HTTP transport.
+
+## [3.5.0] — 2026-12-18
+
+### Added
+- Pax8/vendor license reconciliation (`cw_reconcile_subscriptions`, `cw_manage_reconciliation_mappings`), client-safe HTML/PDF QBR pack generator (`cw_generate_qbr_pack`), native SQLite KPI snapshots & velocity trends (`cw_capture_snapshot`, `cw_kpi_trends`), headless `snapshot` & `digest` CLIs, in-session multi-profile switcher (`cw_switch_profile`), and 26-view dashboard with SVG charts, presets & `⌘K` palette.
+
+## [3.0.0] — 2026-12-18
+
+### Added
+- In-flight cache coalescing, 5 MSP intelligence tools (`cw_ticket_aging_report`, `cw_ar_aging_report`, `cw_sales_pipeline`, `cw_asset_health_audit`, `cw_member_daily_brief`), 23-view dashboard, and 12 workflow prompts.
+
+## [2.2.0] — 2026-12-18
+
+### Added
+- Bounded concurrency limiter, API latency/cache telemetry, ticket configurations/documents, and 18-tab dashboard with SVG gauges & "Pin to Chat".
+
+## [2.1.0] — 2026-12-18
+
+### Added
+- `*_href` bloat stripping, additions-backed MRR calculations, `excludeBoards` server-side pushdown, `cw_service_noise_report`, and 17-view sortable/filterable/exportable dashboard.
+
+## [2.0.0] — 2026-12-18
+
+### Added
+- Interactive MCP App dashboards (`ui://connectwise/dashboard.html`), 7 executive analytics tools, `cw_export_data` (CSV/MD), custom fields resource, and Antigravity plugin packaging.
+
+## [1.2.0] — 2026-12-18
+
+### Added
+- Initial strictly read-only ConnectWise PSA MCP server covering all 1,734 `GET` endpoints across 12 domains compiled from OpenAPI `v2026.4`, macOS Keychain credential store, `doctor` permission probe, and core curated tools.
