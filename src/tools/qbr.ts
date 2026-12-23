@@ -4,7 +4,12 @@ import type { ConnectWiseReadOnlyClient } from '../api/client.js';
 import { cwDateRange, cwEquals, joinConditions, normalizeIsoDateOnly } from '../api/conditions.js';
 import { pruneResponseData } from '../api/prune.js';
 import type { ConnectWiseEntityResolver } from '../api/resolver.js';
-import { resolveExportDir, resolveSafeFileInDir, writeSecureFileSync } from '../config/fs-safe.js';
+import {
+  isEphemeralMode,
+  resolveExportDir,
+  resolveSafeFileInDir,
+  writeSecureFileSync,
+} from '../config/fs-safe.js';
 import {
   createProgressReporter,
   DASHBOARD_TOOL_META,
@@ -325,7 +330,8 @@ function renderClientSafeQbrHtml(payload: {
 export function registerQbrTools(
   server: McpServer,
   client: ConnectWiseReadOnlyClient,
-  resolver: ConnectWiseEntityResolver
+  resolver: ConnectWiseEntityResolver,
+  options?: { ephemeral?: boolean }
 ): void {
   server.registerTool(
     'cw_generate_qbr_pack',
@@ -642,8 +648,11 @@ export function registerQbrTools(
             .slice(0, 25)
             .map(({ expMs: _ignore, ...rest }) => rest);
 
+          const ephemeralActive =
+            options?.ephemeral === true || (options?.ephemeral !== false && isEphemeralMode());
           let filePath: string | undefined;
-          if (args.saveReport) {
+          let ephemeralSkippedFile = false;
+          if (args.saveReport && !ephemeralActive) {
             const outDir = resolveExportDir();
             filePath = resolveSafeFileInDir(
               outDir,
@@ -670,11 +679,21 @@ export function registerQbrTools(
               recommendations,
             });
             writeSecureFileSync(filePath, html);
+          } else if (args.saveReport && ephemeralActive) {
+            ephemeralSkippedFile = true;
           }
 
           return pruneResponseData({
             _view: 'qbr_pack',
             clientSafe: true,
+            ...(ephemeralSkippedFile
+              ? {
+                  ephemeralMode: true,
+                  fileSaved: false,
+                  ephemeralNote:
+                    'HTML file export was skipped because --ephemeral (zero-disk) mode is active.',
+                }
+              : {}),
             redactedFields: [
               'internalNotes',
               'internalBoardNames',

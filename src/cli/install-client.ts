@@ -33,7 +33,7 @@ export type SupportedClient =
   | 'windsurf'
   | 'vscode';
 
-import { writeSecureFileSync } from '../config/fs-safe.js';
+import { parseRetentionDays, writeSecureFileSync } from '../config/fs-safe.js';
 import { validateProfileName } from '../config/keychain.js';
 
 const FORBIDDEN_PROTO_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
@@ -285,6 +285,9 @@ function parseInstallArgs(argv: string[]): {
   projectLocal: boolean;
   dryRun: boolean;
   useNpx: boolean;
+  ephemeral: boolean;
+  retentionDays?: number;
+  disableL2Cache: boolean;
 } {
   let client: SupportedClient | undefined;
   let name = 'connectwise';
@@ -296,6 +299,9 @@ function parseInstallArgs(argv: string[]): {
   let projectLocal = false;
   let dryRun = false;
   let useNpx = false;
+  let ephemeral = false;
+  let retentionDays: number | undefined;
+  let disableL2Cache = false;
 
   const validClients = new Set<SupportedClient>([
     'claude-desktop',
@@ -314,6 +320,14 @@ function parseInstallArgs(argv: string[]): {
       dryRun = true;
     } else if (arg === '--npx') {
       useNpx = true;
+    } else if (arg === '--ephemeral') {
+      ephemeral = true;
+    } else if (arg === '--disable-l2-cache') {
+      disableL2Cache = true;
+    } else if (arg === '--retention-days' && argv[i + 1]) {
+      retentionDays = parseRetentionDays(argv[++i]!);
+    } else if (arg.startsWith('--retention-days=')) {
+      retentionDays = parseRetentionDays(arg.slice('--retention-days='.length));
     } else if (arg === '--project') {
       projectLocal = true;
     } else if (arg === '--enable-writes') {
@@ -354,6 +368,9 @@ function parseInstallArgs(argv: string[]): {
     projectLocal,
     dryRun,
     useNpx,
+    ephemeral,
+    retentionDays,
+    disableL2Cache,
   };
 }
 
@@ -386,6 +403,15 @@ function main(): void {
   const args = useNpxMode ? ['-y', 'connectwise-mcp'] : [distIndex];
   if (parsed.toolset && parsed.toolset !== 'full') {
     args.push(`--toolset=${parsed.toolset}`);
+  }
+  if (parsed.ephemeral) {
+    args.push('--ephemeral');
+  }
+  if (parsed.disableL2Cache && !parsed.ephemeral) {
+    args.push('--disable-l2-cache');
+  }
+  if (parsed.retentionDays) {
+    args.push(`--retention-days=${parsed.retentionDays}`);
   }
   if (parsed.enableWrites) {
     const validatedScopes = [...parseWriteScopes(parsed.writeScopes)].join(',');

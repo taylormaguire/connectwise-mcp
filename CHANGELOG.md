@@ -2,6 +2,15 @@
 
 All notable changes to the ConnectWise PSA MCP Server (`connectwise-mcp`) are documented in this file.
 
+## [4.4.0] — 2026-12-23
+
+### Added
+- **Cross-Platform Encrypted OS Credential Vault (Zero Native C++ Deps):** Extended `connectwise-mcp setup-credentials` / `credentials` beyond macOS Keychain to natively support **Windows DPAPI (`CurrentUser`)** (encrypted blobs stored under `%LOCALAPPDATA%\connectwise-mcp\vault\<profile>.dpapi`, piped via stdin) and **Linux freedesktop Secret Service (`secret-tool`)** for GNOME Keyring / KWallet (piped via stdin, never in `ps`), falling back cleanly to `CONNECTWISE_*` environment variables on headless servers.
+- **Opt-In Zero-Disk Ephemeral Mode (`--ephemeral` / `CONNECTWISE_EPHEMERAL=true`):** Forces SQLite to `:memory:`, disables persistent L2 disk caching, blocks `cw_export_data` / `cw_app_export_table` / `digest --save` disk writes, and skips writing HTML files on `cw_generate_qbr_pack` & `cw_executive_board_pack` while still returning full structured JSON inline.
+- **Opt-In Rolling Retention & Secure SQLite Scrubbing (`--retention-days <N>` / `CONNECTWISE_RETENTION_DAYS`, `--disable-l2-cache` / `CONNECTWISE_DISABLE_L2_CACHE=true`):** Always enables `PRAGMA secure_delete = ON` so deleted SQLite cells are zeroed, automatically cleans expired `metadata_cache` entries on open/close, and prunes historical snapshots, reconciliation runs, and write audit logs older than `N` days + `VACUUM` when configured (preserving user `vendor_mappings`).
+- **One-Command Local Data Wipe CLI (`connectwise-mcp purge`):** Securely zeroes SQLite tables (`PRAGMA secure_delete = ON` + `VACUUM`) before unlinking `history.sqlite` / `-wal` / `-shm`, with `--dry-run`, `--cache-only`, `--include-exports`, `--include-logs`, `--all`, and `--yes` options (never touches ConnectWise PSA or OS vault credentials).
+- **Installer & Diagnostics Integration:** Added `--ephemeral`, `--retention-days`, and `--disable-l2-cache` flags to `install-client` and surfaced `privacyControls` (including active OS credential vault backend) in `cw_server_diagnostics`.
+
 ## [4.3.1] — 2026-12-23
 
 ### Added

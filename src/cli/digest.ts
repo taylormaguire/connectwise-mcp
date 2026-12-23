@@ -3,7 +3,12 @@ import { ConnectWiseReadOnlyClient } from '../api/client.js';
 import { ConnectWiseEntityResolver } from '../api/resolver.js';
 import { ConnectWiseCatalog } from '../catalog/index.js';
 import { loadConfig } from '../config/credentials.js';
-import { resolveExportDir, resolveSafeFileInDir, writeSecureFileSync } from '../config/fs-safe.js';
+import {
+  assertDiskExportAllowed,
+  resolveExportDir,
+  resolveSafeFileInDir,
+  writeSecureFileSync,
+} from '../config/fs-safe.js';
 import { LocalInsightsStore } from '../storage/snapshots.js';
 import { captureKpiSnapshot, evaluateKpiAnomalies } from '../tools/insights.js';
 import { sendDigestWebhook } from './webhook.js';
@@ -204,6 +209,7 @@ async function main(): Promise<void> {
 
     const markdown = lines.join('\n');
     if (args.save) {
+      assertDiskExportAllowed('digest --save');
       const outDir = resolveExportDir();
       const filePath = resolveSafeFileInDir(
         outDir,

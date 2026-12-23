@@ -302,7 +302,7 @@ const state: DashboardState = {
   },
 };
 
-const app = new App({ name: 'ConnectWise PSA Dashboard', version: '4.3.1' }, {});
+const app = new App({ name: 'ConnectWise PSA Dashboard', version: '4.4.0' }, {});
 let canSendMessage = false;
 let canUpdateContext = false;
 

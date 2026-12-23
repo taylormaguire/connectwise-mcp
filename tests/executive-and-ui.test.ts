@@ -395,7 +395,7 @@ describe('Executive analytics, CSV/MD export, MCP App UI & resources (v2.0.0)', 
     const diag = parseToolText(
       await mcpClient.callTool({ name: 'cw_server_diagnostics', arguments: { clearCache: true } })
     );
-    expect(diag.version).toBe('4.3.1');
+    expect(diag.version).toBe('4.4.0');
     expect(diag.registeredToolsCount).toBe(69);
     expect(diag.cacheCleared).toBe(true);
     expect(diag.apiTelemetry.totalRequests).toBeGreaterThan(10);

@@ -2,7 +2,12 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync, type StatementSync } from 'node:sqlite';
-import { chmodOwnerOnlyIfExists, expandHomeDir } from '../config/fs-safe.js';
+import {
+  chmodOwnerOnlyIfExists,
+  expandHomeDir,
+  isEphemeralMode,
+  parseRetentionDays,
+} from '../config/fs-safe.js';
 
 export interface KpiSnapshotRecord {
   id?: number;
@@ -86,7 +91,24 @@ const SNAPSHOT_COLUMNS =
 const RECON_COLUMNS =
   'id, captured_at, profile, vendor, company_scope, matched_count, underbilled_count, overbilled_count, unbilled_count, orphaned_cw_count, cost_drift_count, monthly_leakage, monthly_overbill';
 
+export interface RetentionPruneResult {
+  retentionDays: number;
+  cutoffIso: string;
+  expiredCacheDeleted: number;
+  snapshotsDeleted: number;
+  reconciliationsDeleted: number;
+  writeAuditsDeleted: number;
+  totalDeleted: number;
+  vacuumed: boolean;
+}
+
+export interface LocalInsightsStoreOptions {
+  /** Optional rolling retention window in days (1..3650). Undefined/0 disables auto-expiry. */
+  retentionDays?: number;
+}
+
 export function resolveDefaultDbPath(): string {
+  if (isEphemeralMode()) return ':memory:';
   const envPath = process.env.CONNECTWISE_DB_PATH?.trim();
   if (envPath) return envPath === ':memory:' ? ':memory:' : path.resolve(expandHomeDir(envPath));
   if (process.env.VITEST) return ':memory:';
@@ -103,12 +125,20 @@ export function resolveDefaultDbPath(): string {
  */
 export class LocalInsightsStore {
   readonly dbPath: string;
+  readonly retentionDays?: number;
   private db?: DatabaseSync;
   private stmts = new Map<string, StatementSync>();
   private closed = false;
 
-  constructor(dbPath: string = resolveDefaultDbPath()) {
+  constructor(
+    dbPath: string = resolveDefaultDbPath(),
+    options?: LocalInsightsStoreOptions
+  ) {
     this.dbPath = dbPath;
+    this.retentionDays =
+      options?.retentionDays !== undefined
+        ? parseRetentionDays(options.retentionDays)
+        : parseRetentionDays(process.env.CONNECTWISE_RETENTION_DAYS);
   }
 
   private getDb(): DatabaseSync {
@@ -137,7 +167,7 @@ export class LocalInsightsStore {
     }
 
     const db = new DatabaseSync(this.dbPath);
-    db.exec('PRAGMA busy_timeout = 5000;');
+    db.exec('PRAGMA busy_timeout = 5000; PRAGMA secure_delete = ON;');
     if (this.dbPath !== ':memory:') {
       try {
         db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;');
@@ -235,6 +265,13 @@ export class LocalInsightsStore {
     }
 
     this.db = db;
+
+    // Always clean expired L2 cache entries on open, and enforce opt-in rolling retention when configured
+    this.pruneExpiredCache();
+    if (this.retentionDays && this.retentionDays > 0) {
+      this.pruneByRetentionDays(this.retentionDays);
+    }
+
     return db;
   }
 
@@ -524,6 +561,101 @@ export class LocalInsightsStore {
     }
   }
 
+  /**
+   * Deletes expired L2 cache entries and historical KPI snapshots, reconciliation runs,
+   * and write audit logs older than `days` days (preserving user vendor_mappings aliases).
+   * Runs VACUUM on file-backed DBs when rows are deleted (combined with PRAGMA secure_delete=ON
+   * so deleted records are overwritten with zeros).
+   */
+  pruneByRetentionDays(days: number): RetentionPruneResult {
+    const validDays = parseRetentionDays(days);
+    if (!validDays || this.closed) {
+      return {
+        retentionDays: 0,
+        cutoffIso: new Date().toISOString(),
+        expiredCacheDeleted: 0,
+        snapshotsDeleted: 0,
+        reconciliationsDeleted: 0,
+        writeAuditsDeleted: 0,
+        totalDeleted: 0,
+        vacuumed: false,
+      };
+    }
+
+    const cutoffIso = new Date(Date.now() - validDays * 86_400_000).toISOString();
+    const expiredCacheDeleted = this.pruneExpiredCache();
+    const snapshotsDeleted = Number(
+      this.stmt('prune_kpi_retention', `DELETE FROM kpi_snapshots WHERE captured_at < ?`).run(
+        cutoffIso
+      ).changes ?? 0
+    );
+    const reconciliationsDeleted = Number(
+      this.stmt(
+        'prune_recon_retention',
+        `DELETE FROM reconciliation_runs WHERE captured_at < ?`
+      ).run(cutoffIso).changes ?? 0
+    );
+    const writeAuditsDeleted = Number(
+      this.stmt('prune_audit_retention', `DELETE FROM write_audit_log WHERE timestamp < ?`).run(
+        cutoffIso
+      ).changes ?? 0
+    );
+    const totalDeleted =
+      expiredCacheDeleted + snapshotsDeleted + reconciliationsDeleted + writeAuditsDeleted;
+
+    let vacuumed = false;
+    if (totalDeleted > 0 && this.dbPath !== ':memory:') {
+      try {
+        this.getDb().exec('VACUUM;');
+        vacuumed = true;
+      } catch {
+        // Non-fatal if another connection holds a read lock
+      }
+    }
+
+    return {
+      retentionDays: validDays,
+      cutoffIso,
+      expiredCacheDeleted,
+      snapshotsDeleted,
+      reconciliationsDeleted,
+      writeAuditsDeleted,
+      totalDeleted,
+      vacuumed,
+    };
+  }
+
+  /**
+   * Overwrites and removes all rows across every SQLite table using PRAGMA secure_delete=ON + VACUUM.
+   * Used by `connectwise-mcp purge` prior to unlinking the SQLite file.
+   */
+  secureWipeAllTables(): { deletedTotal: number; vacuumed: boolean } {
+    if (this.closed) return { deletedTotal: 0, vacuumed: false };
+    const db = this.getDb();
+    db.exec('PRAGMA secure_delete = ON;');
+    let deletedTotal = 0;
+    for (const table of [
+      'metadata_cache',
+      'kpi_snapshots',
+      'reconciliation_runs',
+      'vendor_mappings',
+      'write_audit_log',
+    ]) {
+      const res = db.prepare(`DELETE FROM ${table}`).run();
+      deletedTotal += Number(res.changes ?? 0);
+    }
+    let vacuumed = false;
+    if (this.dbPath !== ':memory:') {
+      try {
+        db.exec('VACUUM;');
+        vacuumed = true;
+      } catch {
+        // Non-fatal
+      }
+    }
+    return { deletedTotal, vacuumed };
+  }
+
   recordWriteAudit(record: WriteAuditRecord): WriteAuditRecord {
     const info = this.stmt(
       'insert_write_audit',
@@ -653,6 +785,16 @@ export class LocalInsightsStore {
 
   close(): void {
     if (!this.closed) {
+      if (this.db && this.dbPath !== ':memory:') {
+        try {
+          this.pruneExpiredCache();
+          if (this.retentionDays && this.retentionDays > 0) {
+            this.pruneByRetentionDays(this.retentionDays);
+          }
+        } catch {
+          // Best-effort cleanup on shutdown
+        }
+      }
       this.closed = true;
       this.stmts.clear();
       if (this.db) {

@@ -7,7 +7,8 @@
 - **Read-Only by Default (`GET`-only):** Standard startup (`connectwise-mcp`) registers **zero** write tools and enforces a strict `GET`-only HTTP client verified statically in CI via `npm run verify:readonly`.
 - **Zero Destructive Routes:** No `DELETE` or `PUT` ConnectWise API codepaths exist anywhere in this repository, even when opt-in write mode (`--enable-writes`) is enabled.
 - **Opt-In Controlled Writes:** Write tools are disabled by default and require explicit `--enable-writes`, granular scope allowlists (`--write-scopes`), mandatory `dryRun: true` previews, single-use payload-bound HMAC-SHA256 confirmation tokens, and `_info.lastUpdated` optimistic concurrency checks.
-- **Local-Only Secrets & Zero Telemetry:** Credentials are stored in macOS Keychain (or user-provided environment variables), never written to client configs, and never transmitted anywhere other than your configured ConnectWise PSA API hostname.
+- **Local-Only Encrypted Vaults & Zero Telemetry:** Credentials are stored encrypted in **macOS Keychain**, **Windows DPAPI (`CurrentUser`)**, or **Linux Secret Service (`secret-tool`)** — or passed via environment variables — never written to client configs and never transmitted anywhere other than your configured ConnectWise PSA API hostname.
+- **Opt-In Laptop-Compromise Data Controls:** Supports opt-in zero-disk ephemeral mode (`--ephemeral` / `CONNECTWISE_EPHEMERAL=true`), rolling SQLite retention pruning (`--retention-days <N>` / `CONNECTWISE_RETENTION_DAYS`), always-on `PRAGMA secure_delete = ON`, and one-command local data wiping (`connectwise-mcp purge`).
 
 ## Supported Versions
 
@@ -15,8 +16,8 @@ Security fixes are applied to the latest minor release on `main`:
 
 | Version | Supported |
 | --- | --- |
-| `4.3.x` | Yes |
-| `< 4.3.0` | No (please upgrade to the latest release) |
+| `4.4.x` | Yes |
+| `< 4.4.0` | No (please upgrade to the latest release) |
 
 ## Reporting a Vulnerability
 

@@ -3,6 +3,43 @@ import os from 'node:os';
 import path from 'node:path';
 
 /**
+ * Returns true when opt-in Zero-Disk Ephemeral Mode is active via CONNECTWISE_EPHEMERAL=true.
+ */
+export function isEphemeralMode(): boolean {
+  return process.env.CONNECTWISE_EPHEMERAL?.trim().toLowerCase() === 'true';
+}
+
+/**
+ * Parses an optional retention window in days (1..3650).
+ * Returns undefined when disabled (unset, empty, or 0).
+ */
+export function parseRetentionDays(raw?: string | number): number | undefined {
+  if (raw === undefined || raw === null) return undefined;
+  const trimmed = typeof raw === 'number' ? String(raw) : raw.trim();
+  if (!trimmed) return undefined;
+  const parsed = Number.parseInt(trimmed, 10);
+  if (!Number.isFinite(parsed) || parsed < 0 || parsed > 3650) {
+    throw new Error(
+      `Invalid retention days "${raw}". Use 0 to disable or an integer between 1 and 3650.`
+    );
+  }
+  return parsed === 0 ? undefined : parsed;
+}
+
+/**
+ * Throws a clear error if disk file exports are attempted while --ephemeral zero-disk mode is active.
+ */
+export function assertDiskExportAllowed(operationLabel: string, ephemeralOverride?: boolean): void {
+  const active = ephemeralOverride === true || (ephemeralOverride !== false && isEphemeralMode());
+  if (active) {
+    throw new Error(
+      `${operationLabel} is disabled because --ephemeral (CONNECTWISE_EPHEMERAL=true) zero-disk mode is active. ` +
+        'No ConnectWise data may be written to local disk in ephemeral mode.'
+    );
+  }
+}
+
+/**
  * Expands a leading `~` or `~/` to the user's home directory.
  */
 export function expandHomeDir(p: string): string {

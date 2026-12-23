@@ -6,6 +6,7 @@ import { ConnectWiseReadOnlyClient } from '../api/client.js';
 import { ConnectWiseWriteClient, parseWriteScopes } from '../api/write-client.js';
 import { ConnectWiseCatalog } from '../catalog/index.js';
 import { redactSecrets } from '../config/credentials.js';
+import { isEphemeralMode, parseRetentionDays } from '../config/fs-safe.js';
 import { LocalInsightsStore } from '../storage/snapshots.js';
 import { createConnectWiseMcpServer } from '../tools/register.js';
 
@@ -26,6 +27,12 @@ export interface HttpServerOptions {
   writeScopes?: string;
   writeProfile?: string;
   writeClient?: ConnectWiseWriteClient;
+  /** Opt-in zero-disk ephemeral mode (strictly false by default). */
+  ephemeral?: boolean;
+  /** Opt-in rolling SQLite retention window in days (1..3650). */
+  retentionDays?: number;
+  /** Opt-in flag to disable persistent SQLite L2 metadata caching. */
+  disableL2Cache?: boolean;
 }
 
 export interface RunningHttpMcpServer {
@@ -146,12 +153,31 @@ export async function startHttpMcpServer(
     }
   }
 
+  const ephemeral =
+    options.ephemeral === true || (options.ephemeral !== false && isEphemeralMode());
+  const retentionDays =
+    options.retentionDays !== undefined
+      ? parseRetentionDays(options.retentionDays)
+      : parseRetentionDays(process.env.CONNECTWISE_RETENTION_DAYS);
+  const disableL2Cache =
+    ephemeral ||
+    options.disableL2Cache === true ||
+    process.env.CONNECTWISE_DISABLE_L2_CACHE?.trim().toLowerCase() === 'true';
+
   const catalog = options.catalog ?? ConnectWiseCatalog.loadDefault();
   const ownsStore = !options.store;
-  const sharedStore = options.store ?? new LocalInsightsStore();
+  const sharedStore =
+    options.store ??
+    new LocalInsightsStore(ephemeral ? ':memory:' : undefined, { retentionDays });
   const sharedClient =
-    options.client ?? new ConnectWiseReadOnlyClient({ catalog, persistentStore: sharedStore });
-  sharedClient.attachPersistentStore(sharedStore);
+    options.client ??
+    new ConnectWiseReadOnlyClient({
+      catalog,
+      persistentStore: disableL2Cache ? undefined : sharedStore,
+    });
+  if (!disableL2Cache) {
+    sharedClient.attachPersistentStore(sharedStore);
+  }
 
   const sharedWriteClient = writesEnabled
     ? (options.writeClient ??
@@ -172,6 +198,9 @@ export async function startHttpMcpServer(
     allowProfileSwitch: false,
     enableWrites: writesEnabled,
     ...(sharedWriteClient ? { writeClient: sharedWriteClient } : {}),
+    ephemeral,
+    retentionDays,
+    disableL2Cache,
   });
   const toolCount = probe.registeredTools.length;
   await probe.server.close();
@@ -290,6 +319,9 @@ export async function startHttpMcpServer(
         allowProfileSwitch: false,
         enableWrites: writesEnabled,
         ...(sharedWriteClient ? { writeClient: sharedWriteClient } : {}),
+        ephemeral,
+        retentionDays,
+        disableL2Cache,
       });
       const transport = new StreamableHTTPServerTransport({
         sessionIdGenerator: undefined,

@@ -11,6 +11,7 @@ import {
 import { pruneResponseData } from '../api/prune.js';
 import type { ConnectWiseEntityResolver } from '../api/resolver.js';
 import {
+  isEphemeralMode,
   resolveExportDir,
   resolveSafeFileInDir,
   writeSecureFileSync,
@@ -414,7 +415,8 @@ export function registerBoardPackTool(
   server: McpServer,
   client: ConnectWiseReadOnlyClient,
   resolver: ConnectWiseEntityResolver,
-  store: LocalInsightsStore
+  store: LocalInsightsStore,
+  options?: { ephemeral?: boolean }
 ): void {
   server.registerTool(
     'cw_executive_board_pack',
@@ -993,9 +995,12 @@ export function registerBoardPackTool(
             },
           };
 
+          const ephemeralActive =
+            options?.ephemeral === true || (options?.ephemeral !== false && isEphemeralMode());
           let filePath: string | undefined;
           let fileUri: string | undefined;
-          if (args.saveReport) {
+          let ephemeralSkippedFile = false;
+          if (args.saveReport && !ephemeralActive) {
             const html = renderExecutiveBoardPackHtml(packData);
             const outDir = resolveExportDir();
             filePath = resolveSafeFileInDir(
@@ -1006,11 +1011,21 @@ export function registerBoardPackTool(
             );
             writeSecureFileSync(filePath, html);
             fileUri = pathToFileURL(filePath).href;
+          } else if (args.saveReport && ephemeralActive) {
+            ephemeralSkippedFile = true;
           }
 
           return pruneResponseData({
             _view: 'executive_board_pack',
             audience: 'internal-leadership-confidential',
+            ...(ephemeralSkippedFile
+              ? {
+                  ephemeralMode: true,
+                  fileSaved: false,
+                  ephemeralNote:
+                    'HTML file export was skipped because --ephemeral (zero-disk) mode is active.',
+                }
+              : {}),
             ...(filePath ? { filePath, fileUri } : {}),
             ...packData,
           });

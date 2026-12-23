@@ -14,7 +14,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const PACKAGE_VERSION = '4.3.1';
+const PACKAGE_VERSION = '4.4.0';
 
 const CLI_SUBCOMMANDS: Record<string, { script: string; prependArgs?: string[] }> = {
   'setup-credentials': { script: 'credentials.js', prependArgs: ['setup'] },
@@ -24,6 +24,7 @@ const CLI_SUBCOMMANDS: Record<string, { script: string; prependArgs?: string[] }
   'install-schedule': { script: 'install-schedule.js' },
   snapshot: { script: 'snapshot.js' },
   digest: { script: 'digest.js' },
+  purge: { script: 'purge.js' },
 };
 
 function printHelp(): void {
@@ -44,19 +45,23 @@ Server Options:
   --no-auth                 Disable HTTP Bearer auth (read-only mode only)
   --enable-writes           Opt-in controlled write mode (OFF by default; POST/PATCH only)
   --write-scopes <list>     notes,time,tickets,agreements,schedule,expenses (default: notes,time)
-  --write-profile <name>    Dedicated Keychain profile for write calls (e.g. sandbox)
+  --write-profile <name>    Dedicated OS vault profile for write calls (e.g. sandbox)
+  --ephemeral               Opt-in zero-disk mode (:memory: SQLite, no L2 cache, no disk exports)
+  --retention-days <N>      Opt-in rolling SQLite retention window in days (1..3650)
+  --disable-l2-cache        Disable persistent SQLite L2 lookup cache (keep RAM L1 cache only)
   -v, --version             Print version
   -h, --help                Show this help
 
 CLI Commands:
-  setup-credentials         Store ConnectWise API keys securely in macOS Keychain
-  credentials <action>      Manage Keychain credentials (setup | status | test | clear)
+  setup-credentials         Store ConnectWise API keys in OS encrypted vault (macOS/Windows/Linux)
+  credentials <action>      Manage OS vault credentials (setup | status | test | clear)
   doctor                    Verify connectivity & 14-module read permissions
   install-client <client>   Install into claude-desktop, claude-code, codex, gemini,
                             antigravity, cursor, windsurf, or vscode
   install-schedule <action> Manage macOS launchd daily snapshot & digest schedules
   snapshot                  Capture a daily read-only KPI snapshot to local SQLite
   digest                    Generate morning, weekly, or AR digest (optional webhook)
+  purge                     Securely wipe local SQLite cache/history and optional exports/logs
 `);
 }
 
@@ -106,6 +111,9 @@ interface CliFlags {
   enableWrites: boolean;
   writeScopes?: string;
   writeProfile?: string;
+  ephemeral: boolean;
+  retentionDays?: number;
+  disableL2Cache: boolean;
 }
 
 function parseCliFlags(argv: string[]): CliFlags {
@@ -113,6 +121,8 @@ function parseCliFlags(argv: string[]): CliFlags {
     http: false,
     noAuth: false,
     enableWrites: false,
+    ephemeral: false,
+    disableL2Cache: false,
   };
 
   for (let i = 0; i < argv.length; i++) {
@@ -151,6 +161,14 @@ function parseCliFlags(argv: string[]): CliFlags {
       flags.profile = argv[++i];
     } else if (arg.startsWith('--profile=')) {
       flags.profile = arg.slice('--profile='.length);
+    } else if (arg === '--ephemeral') {
+      flags.ephemeral = true;
+    } else if (arg === '--disable-l2-cache') {
+      flags.disableL2Cache = true;
+    } else if (arg === '--retention-days' && argv[i + 1]) {
+      flags.retentionDays = Number.parseInt(argv[++i]!, 10);
+    } else if (arg.startsWith('--retention-days=')) {
+      flags.retentionDays = Number.parseInt(arg.slice('--retention-days='.length), 10);
     }
   }
 
@@ -179,6 +197,9 @@ async function main(): Promise<void> {
       enableWrites: flags.enableWrites,
       writeScopes: flags.writeScopes,
       writeProfile: flags.writeProfile,
+      ephemeral: flags.ephemeral || undefined,
+      retentionDays: Number.isFinite(flags.retentionDays) ? flags.retentionDays : undefined,
+      disableL2Cache: flags.disableL2Cache || undefined,
     });
 
     const shutdown = () => {
@@ -198,6 +219,9 @@ async function main(): Promise<void> {
     enableWrites: flags.enableWrites,
     writeScopes: flags.writeScopes,
     writeProfile: flags.writeProfile,
+    ephemeral: flags.ephemeral || undefined,
+    retentionDays: Number.isFinite(flags.retentionDays) ? flags.retentionDays : undefined,
+    disableL2Cache: flags.disableL2Cache || undefined,
   });
   const transport = new StdioServerTransport();
   const cleanup = () => {

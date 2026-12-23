@@ -7,6 +7,7 @@ import {
   type WriteScope,
 } from '../api/write-client.js';
 import { ConnectWiseCatalog } from '../catalog/index.js';
+import { isEphemeralMode, parseRetentionDays } from '../config/fs-safe.js';
 import { registerPrompts } from '../prompts/register.js';
 import { registerResources } from '../resources/register.js';
 import { LocalInsightsStore } from '../storage/snapshots.js';
@@ -58,6 +59,19 @@ export interface CreateServerOptions {
    * Optional pre-constructed ConnectWiseWriteClient (used by tests & shared HTTP mode).
    */
   writeClient?: ConnectWiseWriteClient;
+  /**
+   * Opt-in zero-disk ephemeral mode (strictly FALSE by default).
+   * Forces :memory: SQLite, disables persistent L2 disk caching, and blocks plaintext disk exports.
+   */
+  ephemeral?: boolean;
+  /**
+   * Opt-in rolling SQLite retention window in days (1..3650; undefined/0 keeps indefinitely).
+   */
+  retentionDays?: number;
+  /**
+   * Opt-in flag to disable persistent SQLite L2 metadata caching while keeping snapshots/mappings.
+   */
+  disableL2Cache?: boolean;
 }
 
 /**
@@ -107,9 +121,29 @@ export function createConnectWiseMcpServer(options: CreateServerOptions = {}): {
   registeredTools: string[];
 } {
   const catalog = options.catalog ?? ConnectWiseCatalog.loadDefault();
-  const store = options.store ?? new LocalInsightsStore();
-  const client = options.client ?? new ConnectWiseReadOnlyClient({ catalog, persistentStore: store });
-  client.attachPersistentStore(store);
+  const ephemeral =
+    options.ephemeral === true || (options.ephemeral !== false && isEphemeralMode());
+  const retentionDays =
+    options.retentionDays !== undefined
+      ? parseRetentionDays(options.retentionDays)
+      : parseRetentionDays(process.env.CONNECTWISE_RETENTION_DAYS);
+  const disableL2Cache =
+    ephemeral ||
+    options.disableL2Cache === true ||
+    process.env.CONNECTWISE_DISABLE_L2_CACHE?.trim().toLowerCase() === 'true';
+
+  const store =
+    options.store ??
+    new LocalInsightsStore(ephemeral ? ':memory:' : undefined, { retentionDays });
+  const client =
+    options.client ??
+    new ConnectWiseReadOnlyClient({
+      catalog,
+      persistentStore: disableL2Cache ? undefined : store,
+    });
+  if (!disableL2Cache) {
+    client.attachPersistentStore(store);
+  }
   const resolver = new ConnectWiseEntityResolver(client);
   const allowedTools = resolveAllowedTools(options.toolset);
   const effectiveToolset = (options.toolset ?? process.env.CONNECTWISE_TOOLSET ?? 'full').trim() || 'full';
@@ -146,7 +180,7 @@ export function createConnectWiseMcpServer(options: CreateServerOptions = {}): {
   const server = new McpServer(
     {
       name: 'connectwise-psa-readonly',
-      version: '4.3.1',
+      version: '4.4.0',
     },
     {
       instructions:
@@ -171,13 +205,13 @@ export function createConnectWiseMcpServer(options: CreateServerOptions = {}): {
   registerExecutiveTools(target, client, resolver);
   registerOperationsTools(target, client, resolver);
   registerReconciliationTools(target, client, store);
-  registerQbrTools(target, client, resolver);
+  registerQbrTools(target, client, resolver, { ephemeral });
   registerInsightsTools(target, client, resolver, store, {
     allowProfileSwitch: options.allowProfileSwitch,
   });
   registerScorecardTools(target, client, resolver);
   registerAuditTools(target, client, resolver);
-  registerBoardPackTool(target, client, resolver, store);
+  registerBoardPackTool(target, client, resolver, store, { ephemeral });
   if (writeClient) {
     // Register enabled write tools without toolset exclusion (gated strictly by --write-scopes)
     const { target: writeTarget, registeredTools: writeRegistered } = withToolsetFilter(
@@ -192,6 +226,9 @@ export function createConnectWiseMcpServer(options: CreateServerOptions = {}): {
     getToolCount: () => registeredTools.length,
     store,
     writeClient,
+    ephemeral,
+    retentionDays,
+    disableL2Cache,
   });
   registerPrompts(server, resolver);
   registerResources(server, client, resolver);

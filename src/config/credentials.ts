@@ -168,7 +168,7 @@ export function loadConfig(options: LoadConfigOptions = {}): ConnectWiseConfig {
   if (missing.length > 0) {
     throw new Error(
       `Missing ConnectWise credentials (${missing.join(', ')}). ` +
-        `Run "npm run setup-credentials" to save them in macOS Keychain (profile "${profile}"), ` +
+        `Run "connectwise-mcp setup-credentials" to store them in your OS encrypted vault (profile "${profile}"), ` +
         `or provide them as environment variables in your MCP client config.`
     );
   }

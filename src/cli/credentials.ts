@@ -20,7 +20,9 @@ import {
 } from '../config/credentials.js';
 import {
   deleteFromKeychain,
-  isMacOS,
+  describeCredentialVaultBackend,
+  getCredentialVaultBackend,
+  isNativeVaultSupported,
   readFromKeychain,
   writeToKeychain,
 } from '../config/keychain.js';
@@ -112,14 +114,20 @@ function promptSecret(question: string, hasExisting: boolean): Promise<string> {
 }
 
 async function runSetup(profile: string): Promise<void> {
-  if (!isMacOS()) {
+  const backend = getCredentialVaultBackend();
+  const vaultName = describeCredentialVaultBackend(backend);
+
+  if (!isNativeVaultSupported()) {
     console.error(
-      'macOS Keychain setup is only supported on macOS. Set CONNECTWISE_* environment variables instead.'
+      'No native OS encrypted credential vault was detected on this machine.\n' +
+        '  • macOS  : uses macOS Keychain automatically\n' +
+        '  • Windows: uses Windows DPAPI (CurrentUser) automatically\n' +
+        '  • Linux  : install `libsecret-tools` (`secret-tool`) with GNOME Keyring / KWallet, or set CONNECTWISE_* environment variables.'
     );
     process.exit(1);
   }
 
-  console.log(`\nConnectWise PSA MCP — Secure Credential Setup (Keychain profile: "${profile}")`);
+  console.log(`\nConnectWise PSA MCP — Secure Credential Setup (${vaultName}, profile: "${profile}")`);
   console.log('Tip: Create a dedicated ConnectWise API Member with a READ-ONLY Security Role.\n');
 
   let existing = null;
@@ -162,7 +170,7 @@ async function runSetup(profile: string): Promise<void> {
     profile
   );
 
-  console.log(`\nSaved credentials securely to macOS Keychain (service: "connectwise-mcp", profile: "${profile}").`);
+  console.log(`\nSaved credentials securely to ${vaultName} (service: "connectwise-mcp", profile: "${profile}").`);
 
   const shouldTest = await promptLine('Test connection now via read-only GET /system/info? (y/n)', 'y');
   if (shouldTest.toLowerCase().startsWith('y')) {
@@ -172,7 +180,9 @@ async function runSetup(profile: string): Promise<void> {
 
 function runStatus(profile: string): void {
   const status = inspectCredentialStatus({ profile });
+  const vaultName = describeCredentialVaultBackend();
   console.log(`\nConnectWise MCP Credential Status (profile: "${status.profile}")`);
+  console.log(`  OS Vault   : ${vaultName}`);
   console.log(`  Configured : ${status.configured ? 'YES' : 'NO'}`);
   console.log(`  Source     : ${status.source}`);
   if (status.masked.baseUrl) console.log(`  Base URL   : ${status.masked.baseUrl}`);
@@ -184,7 +194,7 @@ function runStatus(profile: string): void {
 
   if (status.missingFields.length > 0) {
     console.log(`  Missing    : ${status.missingFields.join(', ')}`);
-    console.log('\nRun "npm run setup-credentials" to store credentials in macOS Keychain.');
+    console.log('\nRun "connectwise-mcp setup-credentials" to store credentials securely in your OS vault, or set CONNECTWISE_* environment variables.');
   }
   console.log('');
 }
@@ -205,11 +215,12 @@ async function runTest(profile: string): Promise<void> {
 }
 
 function runClear(profile: string): void {
+  const vaultName = describeCredentialVaultBackend();
   const deleted = deleteFromKeychain(profile);
   if (deleted) {
-    console.log(`Deleted macOS Keychain credentials for profile "${profile}".`);
+    console.log(`Deleted ${vaultName} credentials for profile "${profile}".`);
   } else {
-    console.log(`No macOS Keychain credentials found for profile "${profile}".`);
+    console.log(`No ${vaultName} credentials found for profile "${profile}".`);
   }
 }
 

@@ -7,8 +7,17 @@ import { cwDateRange, cwEquals, joinConditions } from '../api/conditions.js';
 import { pruneResponseData } from '../api/prune.js';
 import type { ConnectWiseEntityResolver } from '../api/resolver.js';
 import type { ConnectWiseCatalog } from '../catalog/index.js';
-import { resolveExportDir, resolveSafeFileInDir, writeSecureFileSync } from '../config/fs-safe.js';
-import { listKeychainProfiles } from '../config/keychain.js';
+import {
+  assertDiskExportAllowed,
+  resolveExportDir,
+  resolveSafeFileInDir,
+  writeSecureFileSync,
+} from '../config/fs-safe.js';
+import {
+  describeCredentialVaultBackend,
+  getCredentialVaultBackend,
+  listKeychainProfiles,
+} from '../config/keychain.js';
 import type { LocalInsightsStore } from '../storage/snapshots.js';
 import { formatConnectWiseReport } from './domains.js';
 import {
@@ -132,6 +141,9 @@ export function registerUtilityTools(
     getToolCount: () => number;
     store?: LocalInsightsStore;
     writeClient?: ConnectWiseWriteClient;
+    ephemeral?: boolean;
+    retentionDays?: number;
+    disableL2Cache?: boolean;
   }
 ): void {
   // 1. Export large query or SQL report to CSV / Markdown
@@ -186,6 +198,7 @@ export function registerUtilityTools(
     },
     async (args) =>
       runSafeTool(async () => {
+        assertDiskExportAllowed('cw_export_data', metaInfo.ephemeral);
         if (!args.path && !args.reportName) {
           throw new Error('Provide either `path` (GET endpoint) or `reportName` (built-in report).');
         }
@@ -289,11 +302,20 @@ export function registerUtilityTools(
         const totalCacheLookups = before.hits + before.misses;
         return {
           server: 'connectwise-psa-readonly',
-          version: '4.3.1',
+          version: '4.4.0',
           mode: metaInfo.writeClient ? 'controlled-write-opt-in' : 'strictly-read-only',
           writeMode: metaInfo.writeClient
             ? metaInfo.writeClient.getStatus()
             : { enabled: false },
+          privacyControls: {
+            ephemeralMode: Boolean(metaInfo.ephemeral),
+            l2DiskCacheDisabled: Boolean(metaInfo.disableL2Cache),
+            retentionDays: metaInfo.retentionDays ?? null,
+            credentialVault: {
+              backend: getCredentialVaultBackend(),
+              label: describeCredentialVaultBackend(),
+            },
+          },
           apiVersion: catalog.apiVersion,
           catalogGetEndpoints: catalog.endpointCount,
           catalogSchemas: catalog.schemaCount,
@@ -516,6 +538,7 @@ export function registerUtilityTools(
     async (args) =>
       runSafeTool(
         () => {
+          assertDiskExportAllowed('cw_app_export_table', metaInfo.ephemeral);
           const flatRows = args.rows.map((r) => {
             const out: Record<string, string> = Object.create(null);
             for (const col of args.columns) {

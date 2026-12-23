@@ -21,7 +21,8 @@ An independent, free, open-source **Model Context Protocol (MCP)** server for **
 - **Complete API Coverage + MSP Intelligence:** 68 read-only MCP tools (plus 1 app-only export helper) spanning executive BI, billing leakage audits, agreement profitability, service desk scorecards, project portfolio health, ticket reopen/FCR analysis, multi-vendor reconciliation, and universal access to all **1,734 `GET` endpoints**.
 - **35-View Interactive MCP App Dashboard:** Self-contained, host-themed workspace with grouped sidebar navigation, inline SVG charts, `⌘K` command palette, CSV drag-and-drop reconciliation, slide-over drawers, and one-click CSV/Markdown exports.
 - **Built for Real MSP Scale:** Persistent SQLite L2 metadata cache, smooth Token-Bucket RPM pacer (avoids CloudFront `429` bursts), parallel `lastPage` pagination, and `*_href` payload pruning.
-- **Zero-Secret Client Configs:** Stores credentials in **macOS Keychain** (multi-profile support) or standard environment variables — never writes plaintext API keys into Claude, Cursor, Windsurf, VS Code, Codex, Gemini, or Antigravity configs.
+- **Zero-Secret Client Configs (Cross-Platform Encrypted Vaults):** Stores API keys natively encrypted in **macOS Keychain**, **Windows DPAPI (`CurrentUser`)**, or **Linux Secret Service (`secret-tool`)** — or via environment variables — never writing plaintext secrets into Claude, Cursor, Windsurf, VS Code, Codex, Gemini, or Antigravity configs.
+- **Opt-In Laptop-Compromise Data Controls:** Optional zero-disk ephemeral mode (`--ephemeral`), rolling SQLite retention pruning (`--retention-days <N>`), always-on `PRAGMA secure_delete = ON`, and one-command secure local wipe (`connectwise-mcp purge`).
 - **Optional Controlled Writes (Off by Default):** When explicitly enabled via `--enable-writes`, unlocks up to 12 scoped `POST`/`PATCH`-only tools featuring mandatory `dryRun: true` previews, single-use payload-bound HMAC confirmation tokens, `_info.lastUpdated` optimistic concurrency checks, batch reconciliation (up to 25 items), SQLite audit logging, and one-click `PATCH` rollback.
 
 ---
@@ -35,7 +36,7 @@ Requires **Node.js `>= 20.0.0`**.
 ```bash
 npm install -g connectwise-mcp
 
-# 1. Save ConnectWise API keys securely in macOS Keychain (use a Read-Only API role!)
+# 1. Save ConnectWise API keys securely in your OS encrypted vault (macOS Keychain / Windows DPAPI / Linux secret-tool)
 connectwise-mcp setup-credentials
 
 # 2. Verify connectivity & read permissions across 14 ConnectWise modules
@@ -47,7 +48,7 @@ connectwise-mcp install-client claude-desktop
 
 ### Option 2: Zero-Install via `npx`
 
-**macOS (with Keychain credentials already saved via `npx connectwise-mcp setup-credentials`):**
+**Using your OS encrypted vault (macOS Keychain, Windows DPAPI, or Linux `secret-tool` after `npx connectwise-mcp setup-credentials`):**
 
 ```json
 {
@@ -60,7 +61,7 @@ connectwise-mcp install-client claude-desktop
 }
 ```
 
-**Windows & Linux (or anywhere via environment variables):**
+**Or headless / CI / explicit environment variables (works on macOS, Windows & Linux):**
 
 ```json
 {
@@ -81,11 +82,11 @@ connectwise-mcp install-client claude-desktop
 ```
 
 > [!NOTE]
-> **Platform Support:** The MCP server, all 81 tools, interactive dashboards, `doctor`, `install-client`, `snapshot`, and `digest` run on **macOS, Linux, and Windows** (`Node.js >= 20`). macOS Keychain (`setup-credentials`) and `launchd` (`install-schedule`) are macOS-specific helpers; on Linux/Windows, pass credentials via `CONNECTWISE_*` environment variables and schedule `snapshot`/`digest` with `cron`, `systemd`, or Windows Task Scheduler.
+> **Platform Support:** The MCP server, all 81 tools, interactive dashboards, encrypted `setup-credentials` (macOS Keychain, Windows DPAPI, Linux `secret-tool`), `doctor`, `install-client`, `snapshot`, `digest`, and `purge` run on **macOS, Linux, and Windows** (`Node.js >= 20`). `install-schedule` (`launchd`) is macOS-specific; on Linux/Windows, schedule `snapshot`/`digest` with `cron`, `systemd`, or Windows Task Scheduler.
 
 > [!TIP]
 > Every built-in CLI works via `connectwise-mcp <command>` or `npx connectwise-mcp <command>`:
-> `setup-credentials` · `credentials` · `doctor` · `install-client` · `install-schedule` · `snapshot` · `digest` · `--help` · `--version`
+> `setup-credentials` · `credentials` · `doctor` · `install-client` · `install-schedule` · `snapshot` · `digest` · `purge` · `--help` · `--version`
 
 ### Option 3: Build from Source
 
@@ -110,7 +111,7 @@ npm run build
 8. [Optional Opt-In Controlled Write Mode (Off by Default)](#8-optional-opt-in-controlled-write-mode-off-by-default)
 9. [Headless CLIs, Webhooks & macOS `launchd` Automation](#9-headless-clis-webhooks--macos-launchd-automation)
 10. [Prompts, Resources & ConnectWise Query Syntax](#10-prompts-resources--connectwise-query-syntax)
-11. [Security Architecture & Performance Engine](#11-security-architecture--performance-engine)
+11. [Security Architecture, Local Data Privacy & Performance](#11-security-architecture-local-data-privacy--performance)
 12. [Environment Variable Reference](#12-environment-variable-reference)
 13. [Copy-Paste Prompt Recipes](#13-copy-paste-prompt-recipes)
 14. [Development, Testing & Troubleshooting](#14-development-testing--troubleshooting)
@@ -137,15 +138,18 @@ npm run build
 ## 2. Credentials, Multi-Profile & Health Diagnostics
 
 Credentials resolve in this priority order:
-1. **Environment variables** (`CONNECTWISE_BASE_URL`, `CONNECTWISE_COMPANY_ID`, `CONNECTWISE_PUBLIC_KEY`, `CONNECTWISE_PRIVATE_KEY`, `CONNECTWISE_CLIENT_ID`) — ideal for Linux, Docker, or CI.
-2. **macOS Keychain** for the active `--profile` / `CONNECTWISE_PROFILE` (default: `"default"`).
+1. **Environment variables** (`CONNECTWISE_BASE_URL`, `CONNECTWISE_COMPANY_ID`, `CONNECTWISE_PUBLIC_KEY`, `CONNECTWISE_PRIVATE_KEY`, `CONNECTWISE_CLIENT_ID`) — ideal for headless servers, Docker, CI, or secret managers (`1Password op run`, Vault, Doppler).
+2. **Native OS Encrypted Vault** (zero native C++ dependencies; secrets are always piped over `stdin` and never appear in `ps`):
+   - **macOS:** **macOS Keychain** (`/usr/bin/security -i`)
+   - **Windows:** **Windows DPAPI (`CurrentUser`)** (`System.Security.Cryptography.ProtectedData`, stored encrypted under `%LOCALAPPDATA%\connectwise-mcp\vault\<profile>.dpapi` — unreadable by any other user or machine)
+   - **Linux:** **freedesktop Secret Service (`secret-tool`)** for GNOME Keyring / KWallet (install `libsecret-tools` if not present; headless Linux without a keyring falls back cleanly to environment variables)
 
 ```bash
-# Manage macOS Keychain credentials (never prints raw secrets)
+# Manage encrypted OS vault credentials (never prints raw secrets)
 connectwise-mcp setup-credentials                  # Interactive setup for "default"
-connectwise-mcp credentials status                 # Show source & masked values
+connectwise-mcp credentials status                 # Show OS vault, source & masked values
 connectwise-mcp credentials test                   # Harmless GET /system/info check
-connectwise-mcp credentials clear                  # Remove saved Keychain entry
+connectwise-mcp credentials clear                  # Remove saved vault entry
 
 # Multi-profile support (e.g. production vs. sandbox)
 connectwise-mcp setup-credentials --profile sandbox
@@ -183,7 +187,7 @@ connectwise-mcp install-client windsurf           # patches ~/.codeium/windsurf/
 connectwise-mcp install-client vscode             # add --project for ./.vscode/mcp.json
 ```
 
-**Installer flags:** `--name <key>` · `--toolset <list>` · `--profile <name>` · `--project` · `--npx` · `--dry-run` · `--enable-writes` · `--write-scopes <list>` · `--write-profile <name>`.
+**Installer flags:** `--name <key>` · `--toolset <list>` · `--profile <name>` · `--project` · `--npx` · `--ephemeral` · `--retention-days <N>` · `--disable-l2-cache` · `--dry-run` · `--enable-writes` · `--write-scopes <list>` · `--write-profile <name>`.
 
 ### Toolset Profiles (`--toolset` / `CONNECTWISE_TOOLSET`)
 
@@ -479,14 +483,46 @@ connectwise-mcp install-schedule uninstall digest-morning
 
 ---
 
-## 11. Security Architecture & Performance Engine
+## 11. Security Architecture, Local Data Privacy & Performance
 
 ### Security Architecture
 
 - **Static CI Read-Only Check:** `npm run verify:readonly` verifies all source files and all 1,734 catalog routes on every build (`0` `DELETE`/`PUT` routes).
 - **SSRF & Transport Guards:** `redirect: 'manual'` (blocks redirect credential leaks/downgrades), origin + base-path enforcement, percent-encoded traversal blocking (`%2e%2e`, `%2f`, `%5c`, `%00`), and private/metadata IP blocking on webhooks.
 - **Sensitive Endpoint Denylist:** Blocks 10 risky/side-effecting ConnectWise `GET` families by default (`/testConnection`, `/testCredentials`, `/system/workflows/.../test`, `office365/emailSetups`, `googleemailsetup`, `ssoConfigurations`, `authAnvils`, `callbacks`, `emailTokens`, `paymentProcessors`).
-- **Safe Previews, Exports & Local Storage:** Document text previews block `.env`/key files and redact inline secrets; CSVs neutralize spreadsheet formula injection (`=`, `+`, `-`, `@`); local SQLite & export files enforce `0700`/`0600` permissions and `O_NOFOLLOW` symlink safety; Dashboard UI escapes all DOM text with strict CSP.
+- **Safe Previews, Exports & Local Storage:** Document text previews block `.env`/key files and redact inline secrets; CSVs neutralize spreadsheet formula injection (`=`, `+`, `-`, `@`); local SQLite & export files enforce `0700`/`0600` permissions, `O_NOFOLLOW` symlink safety, and `PRAGMA secure_delete = ON`; Dashboard UI escapes all DOM text with strict CSP.
+
+### Local Data Storage & Opt-In Privacy Controls (Laptop-Compromise Hardening)
+
+By default, all regular ticket, note, contact, time entry, invoice, configuration, and document queries live **in RAM only** (5-minute L1 cache, wiped on exit). The only files written to local disk by default are:
+
+| Local Path | Contents | Default Retention |
+| --- | --- | --- |
+| `~/.connectwise-mcp/history.sqlite` *(mode `0600`)* | Lookup metadata cache (`metadata_cache`, 20–60m TTL, auto-pruned on open/close), plus opt-in `kpi_snapshots`, `reconciliation_runs`, `vendor_mappings`, and `write_audit_log` (empty in read-only mode) | Indefinite unless `--retention-days` is set (uses `PRAGMA secure_delete = ON`) |
+| `~/Downloads/connectwise-exports/` *(mode `0600`)* | Only created when you explicitly run `cw_export_data`, `cw_generate_qbr_pack`, `cw_executive_board_pack`, or `digest --save` | Until you delete or run `purge --include-exports` |
+| `~/.connectwise-mcp/profiles.json` *(mode `0600`)* | Profile names only (zero secrets) | Until removed |
+
+For high-security laptops or regulated MSP environments, enable any of these **opt-in** controls:
+
+- **Zero-Disk Ephemeral Mode (`--ephemeral` or `CONNECTWISE_EPHEMERAL=true`):** Forces SQLite to `:memory:`, disables persistent L2 disk caching, blocks `cw_export_data` / `cw_app_export_table` / `digest --save` from writing files to disk, and skips saving HTML files on QBR/Board Packs (returning full JSON inline instead). Zero ConnectWise data ever touches local disk.
+  ```bash
+  connectwise-mcp --ephemeral
+  connectwise-mcp install-client claude-desktop --ephemeral
+  ```
+- **Rolling Retention & Automatic Scrubbing (`--retention-days <N>` or `CONNECTWISE_RETENTION_DAYS=30`):** Automatically deletes historical `kpi_snapshots`, `reconciliation_runs`, and `write_audit_log` older than `N` days (preserving user `vendor_mappings` aliases) and runs `VACUUM` with `PRAGMA secure_delete = ON` on startup and shutdown.
+  ```bash
+  connectwise-mcp --retention-days=30
+  connectwise-mcp install-client claude-desktop --retention-days=30
+  ```
+- **Disable Persistent L2 Lookup Cache Only (`--disable-l2-cache` or `CONNECTWISE_DISABLE_L2_CACHE=true`):** Keeps KPI snapshots & vendor mappings in SQLite while keeping all board/member/company lookup caches strictly in RAM.
+- **One-Command Local Data Wipe (`connectwise-mcp purge`):** Securely zeroes all SQLite rows (`PRAGMA secure_delete = ON` + `VACUUM`) before unlinking files — never touches ConnectWise PSA or your OS credential vault:
+  ```bash
+  connectwise-mcp purge --dry-run                      # Preview what would be wiped
+  connectwise-mcp purge --cache-only                   # Clear only L2 lookup cache
+  connectwise-mcp purge --include-exports              # Wipe SQLite DB + exports folder
+  connectwise-mcp purge --all --yes                    # Wipe DB, profile index, exports & logs
+  connectwise-mcp credentials clear                    # Separately remove saved OS vault credentials
+  ```
 
 ### Performance Engine
 
@@ -499,11 +535,11 @@ connectwise-mcp install-schedule uninstall digest-morning
 ## 12. Environment Variable Reference
 
 <details>
-<summary><strong>All 24 Supported <code>CONNECTWISE_*</code> Environment Variables</strong> — click to expand</summary>
+<summary><strong>All 27 Supported <code>CONNECTWISE_*</code> Environment Variables</strong> — click to expand</summary>
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `CONNECTWISE_PROFILE` | `default` | Active macOS Keychain profile name |
+| `CONNECTWISE_PROFILE` | `default` | Active OS vault profile name |
 | `CONNECTWISE_BASE_URL` | *(Keychain)* | ConnectWise API base URL (HTTPS required) |
 | `CONNECTWISE_COMPANY_ID` | *(Keychain)* | ConnectWise Company ID |
 | `CONNECTWISE_PUBLIC_KEY` | *(Keychain)* | ConnectWise API Member Public Key |
@@ -515,7 +551,10 @@ connectwise-mcp install-schedule uninstall digest-morning
 | `CONNECTWISE_MAX_CONCURRENCY` | `4` | Max simultaneous outbound ConnectWise HTTP requests |
 | `CONNECTWISE_MAX_RPM` | `40` | Token-Bucket RPM ceiling (`0` disables pacing) |
 | `CONNECTWISE_CACHE_TTL_MS` | `300000` | Default L1 in-memory TTL cache duration (5 min) |
-| `CONNECTWISE_DB_PATH` | `~/.connectwise-mcp/history.sqlite` | Local SQLite store path |
+| `CONNECTWISE_DB_PATH` | `~/.connectwise-mcp/history.sqlite` | Local SQLite store path (set `:memory:` for RAM-only) |
+| `CONNECTWISE_EPHEMERAL` | `false` | Opt-in zero-disk mode (`:memory:` SQLite, no L2 cache, no disk exports) |
+| `CONNECTWISE_RETENTION_DAYS` | *(disabled)* | Opt-in rolling SQLite retention window (`1..3650` days; auto-prunes + `VACUUM`) |
+| `CONNECTWISE_DISABLE_L2_CACHE` | `false` | Opt-in flag to disable persistent SQLite L2 lookup cache (RAM L1 only) |
 | `CONNECTWISE_EXPORT_DIR` | `~/Downloads/connectwise-exports` | Output folder for CSV, Markdown, QBR & Board Packs |
 | `CONNECTWISE_AUDIT_LOG_PATH` | *(disabled)* | Optional JSONL read-only request audit log |
 | `CONNECTWISE_HTTP_TOKEN` | *(auto-generated)* | Bearer token for `--http` Streamable HTTP mode |
@@ -562,7 +601,7 @@ npm test                                                    # Full offline mocke
 
 ### Community & Documentation Links
 
-- [CHANGELOG.md](./CHANGELOG.md) — Complete release history (`v1.2.0` – `v4.3.1`)
+- [CHANGELOG.md](./CHANGELOG.md) — Complete release history (`v1.2.0` – `v4.4.0`)
 - [SECURITY.md](./SECURITY.md) — Security architecture & private vulnerability reporting
 - [CONTRIBUTING.md](./CONTRIBUTING.md) — Contributor guidelines & CI invariants
 - [CODE_OF_CONDUCT.md](./CODE_OF_CONDUCT.md) — Community standards

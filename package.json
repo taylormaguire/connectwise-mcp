@@ -1,6 +1,6 @@
 {
   "name": "connectwise-mcp",
-  "version": "4.3.1",
+  "version": "4.4.0",
   "license": "MIT",
   "description": "Enterprise-hardened ConnectWise PSA (Manage) MCP server (strictly read-only by default, with optional --enable-writes dry-run/confirm/batch/rollback mode), 35-view grouped-sidebar dashboards, Internal Executive Board Pack, Billing Leakage & Project Portfolio audits, multi-vendor reconciliation, KPI Anomaly Alerts, Slack/Teams launchd scheduler, SQLite L2 cache & RPM pacer covering all 1,734 GET endpoints",
   "homepage": "https://github.com/taylormaguire/connectwise-mcp#readme",
@@ -41,7 +41,7 @@
     "prepublishOnly": "npm run verify:readonly && npm run typecheck && npm run build && npm test",
     "compile-spec": "tsx scripts/compile-spec.ts",
     "build-ui": "tsx scripts/build-ui.ts",
-    "build": "npm run build-ui && tsc -p tsconfig.json && node -e \"import('fs').then(fs => { fs.mkdirSync('dist/generated', { recursive: true }); fs.copyFileSync('src/generated/catalog.json', 'dist/generated/catalog.json'); fs.copyFileSync('src/generated/dashboard.html', 'dist/generated/dashboard.html'); for (const f of ['dist/index.js', 'dist/cli/credentials.js', 'dist/cli/doctor.js', 'dist/cli/install-client.js', 'dist/cli/install-schedule.js', 'dist/cli/snapshot.js', 'dist/cli/digest.js']) { fs.chmodSync(f, 0o755); } })\"",
+    "build": "npm run build-ui && tsc -p tsconfig.json && node -e \"import('fs').then(fs => { fs.mkdirSync('dist/generated', { recursive: true }); fs.copyFileSync('src/generated/catalog.json', 'dist/generated/catalog.json'); fs.copyFileSync('src/generated/dashboard.html', 'dist/generated/dashboard.html'); for (const f of ['dist/index.js', 'dist/cli/credentials.js', 'dist/cli/doctor.js', 'dist/cli/install-client.js', 'dist/cli/install-schedule.js', 'dist/cli/snapshot.js', 'dist/cli/digest.js', 'dist/cli/purge.js']) { fs.chmodSync(f, 0o755); } })\"",
     "start": "node dist/index.js",
     "start:http": "node dist/index.js --http",
     "dev": "tsx src/index.ts",
@@ -52,6 +52,7 @@
     "digest": "tsx src/cli/digest.ts",
     "install-client": "tsx src/cli/install-client.ts",
     "install-schedule": "tsx src/cli/install-schedule.ts",
+    "purge": "tsx src/cli/purge.ts",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "verify:readonly": "tsx scripts/verify-readonly.ts"
