@@ -9,8 +9,91 @@
  * IMPORTANT: Never write to stdout in stdio mode — stdout is reserved exclusively
  * for JSON-RPC MCP frames. Log diagnostics only to stderr.
  */
-import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
-import { createConnectWiseMcpServer } from './tools/register.js';
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const PACKAGE_VERSION = '4.3.0';
+
+const CLI_SUBCOMMANDS: Record<string, { script: string; prependArgs?: string[] }> = {
+  'setup-credentials': { script: 'credentials.js', prependArgs: ['setup'] },
+  credentials: { script: 'credentials.js' },
+  doctor: { script: 'doctor.js' },
+  'install-client': { script: 'install-client.js' },
+  'install-schedule': { script: 'install-schedule.js' },
+  snapshot: { script: 'snapshot.js' },
+  digest: { script: 'digest.js' },
+};
+
+function printHelp(): void {
+  console.log(`connectwise-mcp v${PACKAGE_VERSION} — ConnectWise PSA (Manage) MCP Server (Read-Only by Default)
+
+Usage:
+  connectwise-mcp [server-options]                  Start MCP server on stdio (default)
+  connectwise-mcp --http [http-options]             Start Streamable HTTP MCP server
+  connectwise-mcp <command> [command-options]       Run a built-in CLI utility
+
+Server Options:
+  --toolset <list>          full | core | service | finance | ops | executive (comma-separated)
+  --profile <name>          macOS Keychain profile name (default: "default")
+  --http                    Run Streamable HTTP transport instead of stdio
+  --host <addr>             HTTP bind host (default: 127.0.0.1)
+  --port <num>              HTTP listen port (default: 3333)
+  --token <secret>          HTTP Bearer token (auto-generated if omitted)
+  --no-auth                 Disable HTTP Bearer auth (read-only mode only)
+  --enable-writes           Opt-in controlled write mode (OFF by default; POST/PATCH only)
+  --write-scopes <list>     notes,time,tickets,agreements,schedule,expenses (default: notes,time)
+  --write-profile <name>    Dedicated Keychain profile for write calls (e.g. sandbox)
+  -v, --version             Print version
+  -h, --help                Show this help
+
+CLI Commands:
+  setup-credentials         Store ConnectWise API keys securely in macOS Keychain
+  credentials <action>      Manage Keychain credentials (setup | status | test | clear)
+  doctor                    Verify connectivity & 14-module read permissions
+  install-client <client>   Install into claude-desktop, claude-code, codex, gemini,
+                            antigravity, cursor, windsurf, or vscode
+  install-schedule <action> Manage macOS launchd daily snapshot & digest schedules
+  snapshot                  Capture a daily read-only KPI snapshot to local SQLite
+  digest                    Generate morning, weekly, or AR digest (optional webhook)
+`);
+}
+
+function maybeRunSubcommand(argv: string[]): boolean {
+  const first = argv[0];
+  if (!first) return false;
+
+  if (first === '--version' || first === '-v') {
+    console.log(`connectwise-mcp v${PACKAGE_VERSION}`);
+    return true;
+  }
+  if (first === '--help' || first === '-h' || first === 'help') {
+    printHelp();
+    return true;
+  }
+
+  const sub = CLI_SUBCOMMANDS[first];
+  if (!sub) return false;
+
+  const __dirname = path.dirname(fileURLToPath(import.meta.url));
+  const scriptPath = path.join(__dirname, 'cli', sub.script);
+  if (!fs.existsSync(scriptPath)) {
+    console.error(`[connectwise-mcp] CLI script not found at ${scriptPath}. Run "npm run build" first.`);
+    process.exit(1);
+  }
+
+  const forwardedArgs = [...(sub.prependArgs ?? []), ...argv.slice(1)];
+  const result = spawnSync(process.execPath, [scriptPath, ...forwardedArgs], {
+    stdio: 'inherit',
+    env: process.env,
+  });
+  if (result.error) {
+    console.error(`[connectwise-mcp] Failed to run "${first}": ${result.error.message}`);
+    process.exit(1);
+  }
+  process.exit(result.status ?? 0);
+}
 
 interface CliFlags {
   http: boolean;
@@ -75,7 +158,12 @@ function parseCliFlags(argv: string[]): CliFlags {
 }
 
 async function main(): Promise<void> {
-  const flags = parseCliFlags(process.argv.slice(2));
+  const rawArgs = process.argv.slice(2);
+  if (maybeRunSubcommand(rawArgs)) {
+    return;
+  }
+
+  const flags = parseCliFlags(rawArgs);
   if (flags.profile) {
     process.env.CONNECTWISE_PROFILE = flags.profile;
   }
@@ -101,6 +189,10 @@ async function main(): Promise<void> {
     return;
   }
 
+  const [{ StdioServerTransport }, { createConnectWiseMcpServer }] = await Promise.all([
+    import('@modelcontextprotocol/sdk/server/stdio.js'),
+    import('./tools/register.js'),
+  ]);
   const { server, store } = createConnectWiseMcpServer({
     toolset: flags.toolset,
     enableWrites: flags.enableWrites,

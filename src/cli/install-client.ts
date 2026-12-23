@@ -284,6 +284,7 @@ function parseInstallArgs(argv: string[]): {
   writeProfile?: string;
   projectLocal: boolean;
   dryRun: boolean;
+  useNpx: boolean;
 } {
   let client: SupportedClient | undefined;
   let name = 'connectwise';
@@ -294,6 +295,7 @@ function parseInstallArgs(argv: string[]): {
   let writeProfile: string | undefined;
   let projectLocal = false;
   let dryRun = false;
+  let useNpx = false;
 
   const validClients = new Set<SupportedClient>([
     'claude-desktop',
@@ -310,6 +312,8 @@ function parseInstallArgs(argv: string[]): {
     const arg = argv[i]!;
     if (arg === '--dry-run') {
       dryRun = true;
+    } else if (arg === '--npx') {
+      useNpx = true;
     } else if (arg === '--project') {
       projectLocal = true;
     } else if (arg === '--enable-writes') {
@@ -349,6 +353,7 @@ function parseInstallArgs(argv: string[]): {
     writeProfile,
     projectLocal,
     dryRun,
+    useNpx,
   };
 }
 
@@ -369,12 +374,16 @@ function main(): void {
 
   const __dirname = path.dirname(fileURLToPath(import.meta.url));
   const distIndex = path.resolve(__dirname, '../../dist/index.js');
-  if (!fs.existsSync(distIndex)) {
+  const runningFromNpxCache =
+    distIndex.includes(`${path.sep}_npx${path.sep}`) || distIndex.includes('/_npx/');
+  const useNpxMode = parsed.useNpx || runningFromNpxCache;
+
+  if (!useNpxMode && !fs.existsSync(distIndex)) {
     console.error(`Compiled server not found at ${distIndex}. Run "npm run build" first.`);
     process.exit(1);
   }
 
-  const args = [distIndex];
+  const args = useNpxMode ? ['-y', 'connectwise-mcp'] : [distIndex];
   if (parsed.toolset && parsed.toolset !== 'full') {
     args.push(`--toolset=${parsed.toolset}`);
   }
@@ -394,7 +403,7 @@ function main(): void {
   }
 
   const entry: ServerEntrySpec = {
-    command: resolvePreferredNodeBin(),
+    command: useNpxMode ? 'npx' : resolvePreferredNodeBin(),
     args,
     ...(Object.keys(env).length > 0 ? { env } : {}),
   };

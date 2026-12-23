@@ -34,7 +34,11 @@
   "bin": {
     "connectwise-mcp": "./dist/index.js"
   },
+  "publishConfig": {
+    "access": "public"
+  },
   "scripts": {
+    "prepublishOnly": "npm run verify:readonly && npm run typecheck && npm run build && npm test",
     "compile-spec": "tsx scripts/compile-spec.ts",
     "build-ui": "tsx scripts/build-ui.ts",
     "build": "npm run build-ui && tsc -p tsconfig.json && node -e \"import('fs').then(fs => { fs.mkdirSync('dist/generated', { recursive: true }); fs.copyFileSync('src/generated/catalog.json', 'dist/generated/catalog.json'); fs.copyFileSync('src/generated/dashboard.html', 'dist/generated/dashboard.html'); for (const f of ['dist/index.js', 'dist/cli/credentials.js', 'dist/cli/doctor.js', 'dist/cli/install-client.js', 'dist/cli/install-schedule.js', 'dist/cli/snapshot.js', 'dist/cli/digest.js']) { fs.chmodSync(f, 0o755); } })\"",

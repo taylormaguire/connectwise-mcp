@@ -115,9 +115,40 @@ If you later choose to test the opt-in controlled write layer:
 
 ## 2. Installation, Credentials & Health Diagnostics
 
-### Build from Source
-
 Requires **Node.js `>= 20.0.0`** (uses built-in `node:sqlite` for local snapshots, reconciliation mappings, L2 cache, and write audit logs with zero native C++ build dependencies).
+
+### Option A: Quick Start via npm / `npx` (Recommended)
+
+```bash
+# Install globally (gives you the `connectwise-mcp` CLI everywhere)
+npm install -g connectwise-mcp
+
+# 1. Save ConnectWise API credentials securely in macOS Keychain
+connectwise-mcp setup-credentials
+
+# 2. Run health & 14-module live read-permission probe
+connectwise-mcp doctor
+
+# 3. Auto-install into your AI client (creates automatic .bak backup)
+connectwise-mcp install-client claude-desktop
+```
+
+Or run zero-install via `npx` directly in any MCP client config:
+
+```json
+{
+  "mcpServers": {
+    "connectwise": {
+      "command": "npx",
+      "args": ["-y", "connectwise-mcp"]
+    }
+  }
+}
+```
+
+> Every CLI utility is available directly via `connectwise-mcp <command>` (or `npx connectwise-mcp <command>`): `setup-credentials`, `credentials`, `doctor`, `install-client`, `install-schedule`, `snapshot`, `digest`, `--help`, and `--version`.
+
+### Option B: Build from Source
 
 ```bash
 git clone https://github.com/taylormaguire/connectwise-mcp.git
