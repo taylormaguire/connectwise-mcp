@@ -1,0 +1,73 @@
+name: Bug Report
+description: Report an unexpected error, pagination issue, or broken tool/UI behavior
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for reporting a bug! **Never paste real ConnectWise API keys, Client IDs, Company IDs, or private client data.**
+        For security vulnerabilities, please use [GitHub Private Vulnerability Reporting](https://github.com/taylormaguire/connectwise-mcp/security/advisories/new) instead.
+
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: A clear, concise description of the bug and what you expected to happen.
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: connectwise-mcp version
+      description: Output of `connectwise-mcp --version`
+      placeholder: "4.3.0"
+    validations:
+      required: true
+
+  - type: input
+    id: environment
+    attributes:
+      label: Environment (OS, Node.js version, MCP Client)
+      placeholder: "macOS 15, Node v22.14.0, Claude Desktop / Cursor / Antigravity"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: mode
+    attributes:
+      label: Server Mode
+      options:
+        - Default Read-Only (stdio)
+        - Default Read-Only (--http)
+        - Opt-In Write Mode (--enable-writes, stdio)
+        - Opt-In Write Mode (--enable-writes, --http)
+        - Headless CLI (doctor / snapshot / digest / install-client / install-schedule)
+    validations:
+      required: true
+
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to Reproduce & Tool Arguments
+      description: Which tool or CLI command did you run, and with what sanitized parameters?
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Sanitized Error Output / Diagnostics
+      description: Paste redacted error messages or `cw_server_diagnostics` output (remove any company IDs or customer names).
+      render: text
+
+  - type: checkboxes
+    id: safety
+    attributes:
+      label: Privacy & Safety Check
+      options:
+        - label: I have removed all API keys, Client IDs, Company IDs, and private customer data from this report.
+          required: true
+        - label: I understand this is free, community open-source software provided AS-IS with no warranties.
+          required: true

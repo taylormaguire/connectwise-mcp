@@ -32,7 +32,7 @@
     "plugin"
   ],
   "bin": {
-    "connectwise-mcp": "./dist/index.js"
+    "connectwise-mcp": "dist/index.js"
   },
   "publishConfig": {
     "access": "public"

@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a Security Vulnerability (Private)
+    url: https://github.com/taylormaguire/connectwise-mcp/security/advisories/new
+    about: Please report security issues privately via GitHub Security Advisories — never open a public issue.
+  - name: ConnectWise Developer Documentation
+    url: https://developer.connectwise.com
+    about: Official ConnectWise REST API documentation & Client ID portal (external third-party site).
