@@ -47,7 +47,7 @@ connectwise-mcp install-client claude-desktop
 
 ### Option 2: Zero-Install via `npx`
 
-Add this directly to Claude Desktop, Claude Code, Cursor, Windsurf, VS Code, Gemini CLI, or Antigravity:
+**macOS (with Keychain credentials already saved via `npx connectwise-mcp setup-credentials`):**
 
 ```json
 {
@@ -59,6 +59,29 @@ Add this directly to Claude Desktop, Claude Code, Cursor, Windsurf, VS Code, Gem
   }
 }
 ```
+
+**Windows & Linux (or anywhere via environment variables):**
+
+```json
+{
+  "mcpServers": {
+    "connectwise": {
+      "command": "npx",
+      "args": ["-y", "connectwise-mcp"],
+      "env": {
+        "CONNECTWISE_BASE_URL": "https://api-na.myconnectwise.net/v4_6_release/apis/3.0",
+        "CONNECTWISE_COMPANY_ID": "your-company-id",
+        "CONNECTWISE_PUBLIC_KEY": "your-public-key",
+        "CONNECTWISE_PRIVATE_KEY": "your-private-key",
+        "CONNECTWISE_CLIENT_ID": "00000000-0000-0000-0000-000000000000"
+      }
+    }
+  }
+}
+```
+
+> [!NOTE]
+> **Platform Support:** The MCP server, all 81 tools, interactive dashboards, `doctor`, `install-client`, `snapshot`, and `digest` run on **macOS, Linux, and Windows** (`Node.js >= 20`). macOS Keychain (`setup-credentials`) and `launchd` (`install-schedule`) are macOS-specific helpers; on Linux/Windows, pass credentials via `CONNECTWISE_*` environment variables and schedule `snapshot`/`digest` with `cron`, `systemd`, or Windows Task Scheduler.
 
 > [!TIP]
 > Every built-in CLI works via `connectwise-mcp <command>` or `npx connectwise-mcp <command>`:
@@ -129,7 +152,15 @@ connectwise-mcp setup-credentials --profile sandbox
 connectwise-mcp doctor --profile sandbox
 ```
 
-> **Base URL normalization:** Enter either a short hostname (`https://api-na.myconnectwise.net`) or the full API URL (`https://api-na.myconnectwise.net/v4_6_release/apis/3.0`). `HTTPS` is strictly required.
+> **Base URL normalization:** Enter either a short hostname (`https://api-na.myconnectwise.net`) or the full API path (`https://api-na.myconnectwise.net/v4_6_release/apis/3.0`). `HTTPS` is strictly required.
+
+| ConnectWise Environment | Typical `CONNECTWISE_BASE_URL` |
+| --- | --- |
+| **North America Cloud** | `https://api-na.myconnectwise.net/v4_6_release/apis/3.0` |
+| **Europe Cloud** | `https://api-eu.myconnectwise.net/v4_6_release/apis/3.0` |
+| **Australia Cloud** | `https://api-au.myconnectwise.net/v4_6_release/apis/3.0` |
+| **Staging / Sandbox** | `https://api-staging.myconnectwise.net/v4_6_release/apis/3.0` |
+| **Self-Hosted / On-Prem** | `https://cw.yourdomain.com/v4_6_release/apis/3.0` |
 
 **14-Module Permission Probe (`doctor`):** Runs harmless `GET .../count` probes across Members, Service Tickets, Time Entries, Projects, Companies, Configurations, Agreements, Invoices, Expenses, Opportunities, Schedule Entries, Procurement Products, Knowledge Base, and Reports so you know immediately if your Security Role is missing read access to a module.
 
@@ -298,6 +329,11 @@ Call **`cw_open_dashboard`** in any MCP App-capable client (such as Antigravity 
 | `cw_server_diagnostics` | Reports version, mode, active profile, L1/L2 cache stats, API latency/RPM/429 telemetry, and optional `clearCache: true`. |
 | `cw_app_export_table` | *(App-only UI helper)* Powers one-click CSV/Markdown downloads from dashboard tables. |
 
+**3-Step Universal Endpoint Discovery Example:**
+1. `cw_search_endpoints({ query: "billing cycle" })` → finds `/finance/billingCycles`
+2. `cw_describe_endpoint({ path: "/finance/billingCycles" })` → inspects exact field names (`id`, `identifier`, `name`, `defaultFlag`)
+3. `cw_get({ path: "/finance/billingCycles", fields: "id,identifier,name,defaultFlag" })` → fetches clean, pruned JSON
+
 </details>
 
 ---
@@ -311,7 +347,7 @@ Call **`cw_open_dashboard`** in any MCP App-capable client (such as Antigravity 
 - **Two Ways to Run:**
   1. **Cross-MCP (e.g. Pax8 MCP + ConnectWise MCP):** Pull active subscriptions from your Pax8 MCP server and pass them into `cw_reconcile_subscriptions({ vendor: "pax8", vendorItems: [...] })`.
   2. **Zero-MCP CSV Drag-and-Drop:** Export any vendor CSV (`Company`, `Product`, `Quantity`, optional `Unit Cost`) and either pass `vendorCsv` or drag-and-drop it onto the Dashboard's **Finance & Billing → Reconcile** view.
-- **Persistent Alias Mappings & History:** Save one-time company/product aliases in SQLite via `cw_manage_reconciliation_mappings`, and track month-over-month recovered MRR via `cw_reconciliation_history`.
+- **Persistent Alias Mappings & History:** Save one-time company/product aliases in SQLite via `cw_manage_reconciliation_mappings`, e.g. `{ "action": "set", "vendor": "pax8", "kind": "company", "vendorKey": "Acme Holdings LLC", "cwValue": "Acme Corp" }`, and track month-over-month recovered MRR via `cw_reconciliation_history`.
 
 ---
 
@@ -354,6 +390,21 @@ connectwise-mcp install-client claude-code \
   --dry-run
 ```
 
+**Two-Step Dry-Run → Confirm → Rollback Example:**
+
+```text
+1. Preview:   cw_update_ticket({ ticketId: 41205, statusName: "In Progress", priorityName: "Priority 2 - High" })
+              -> Returns before/after diff + confirmToken "cwconf_a1b2c3..." (0 HTTP writes sent)
+
+2. Confirm:   cw_update_ticket({ ticketId: 41205, statusName: "In Progress", priorityName: "Priority 2 - High",
+                                 dryRun: false, confirmToken: "cwconf_a1b2c3..." })
+              -> Verifies _info.lastUpdated, executes PATCH, logs SQLite auditId: 14
+
+3. Rollback:  cw_rollback_write({ auditId: 14 })              -> Previews inverse PATCH + new confirmToken
+              cw_rollback_write({ auditId: 14, dryRun: false, confirmToken: "cwconf_d4e5f6..." })
+              -> Cleanly restores prior status & priority
+```
+
 <details>
 <summary><strong>All 12 Opt-In Write, Batch, Rollback & Audit Tools (6 Scopes)</strong> — click to expand</summary>
 
@@ -381,8 +432,9 @@ connectwise-mcp install-client claude-code \
 Automate strictly read-only daily KPI snapshots and executive digests with SSRF-hardened HTTPS webhooks (auto-formatted as **Slack Block Kit**, **Microsoft Teams Adaptive Cards**, or **Discord Embeds**):
 
 ```bash
-# Daily KPI snapshot (alerts-only webhook when anomalies are detected)
+# Daily KPI snapshot (alerts-only webhook when anomalies are detected; test locally with --dry-run-webhook)
 connectwise-mcp snapshot --exclude-boards "Alerts,Patching" --alerts-only --webhook-url "$CONNECTWISE_WEBHOOK_URL"
+connectwise-mcp snapshot --exclude-boards "Alerts,Patching" --dry-run-webhook
 
 # Morning / Weekly / AR Markdown digests (--save writes to ~/Downloads/connectwise-exports/)
 connectwise-mcp digest --mode morning --exclude-boards "Alerts,Patching"
@@ -394,6 +446,7 @@ connectwise-mcp install-schedule install snapshot --exclude-boards "Alerts,Patch
 connectwise-mcp install-schedule install digest-morning --exclude-boards "Alerts,Patching" --webhook-url "$CONNECTWISE_WEBHOOK_URL"
 connectwise-mcp install-schedule install digest-weekly --hour 9 --minute 0 --webhook-url "$CONNECTWISE_WEBHOOK_URL"
 connectwise-mcp install-schedule status
+connectwise-mcp install-schedule uninstall digest-morning
 ```
 
 ---
@@ -446,7 +499,7 @@ connectwise-mcp install-schedule status
 ## 12. Environment Variable Reference
 
 <details>
-<summary><strong>All 22 Supported <code>CONNECTWISE_*</code> Environment Variables</strong> — click to expand</summary>
+<summary><strong>All 24 Supported <code>CONNECTWISE_*</code> Environment Variables</strong> — click to expand</summary>
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
@@ -509,7 +562,7 @@ npm test                                                    # Full offline mocke
 
 ### Community & Documentation Links
 
-- [CHANGELOG.md](./CHANGELOG.md) — Complete release history (`v1.2.0` – `v4.3.0`)
+- [CHANGELOG.md](./CHANGELOG.md) — Complete release history (`v1.2.0` – `v4.3.1`)
 - [SECURITY.md](./SECURITY.md) — Security architecture & private vulnerability reporting
 - [CONTRIBUTING.md](./CONTRIBUTING.md) — Contributor guidelines & CI invariants
 - [CODE_OF_CONDUCT.md](./CODE_OF_CONDUCT.md) — Community standards

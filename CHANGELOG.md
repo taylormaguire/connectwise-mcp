@@ -2,6 +2,16 @@
 
 All notable changes to the ConnectWise PSA MCP Server (`connectwise-mcp`) are documented in this file.
 
+## [4.3.1] — 2026-12-23
+
+### Added
+- **Open-Source Governance & Security Templates:** Added `SECURITY.md` (with GitHub Private Vulnerability Reporting), `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, YAML Issue Forms (`.github/ISSUE_TEMPLATE/`), PR checklist template, and weekly Dependabot updates.
+- **Documentation Polish:** Overhauled `README.md` for readability while keeping full 81-tool coverage, adding Windows/Linux `"env"` setup examples, ConnectWise regional/self-hosted base URLs, dry-run/confirm/rollback & universal discovery examples, explicit MIT "AS IS" / no-warranty notices, and ConnectWise® trademark disclaimers.
+
+### Changed
+- Updated `@modelcontextprotocol/sdk` (`1.32.2` → `1.32.3`), `@modelcontextprotocol/ext-apps` (`2.0.4` → `2.2.0`), `typescript` (`6.0.2` → `7.1.2`), `tsx` (`4.21.0` → `4.23.16`), `@types/node` (`26.6.11` → `26.6.12`), and CI actions (`actions/checkout@v7`, `actions/setup-node@v7`).
+- Normalized `package.json` `bin` path (`dist/index.js`) via `npm pkg fix`.
+
 ## [4.3.0] — 2026-12-19
 
 ### Added

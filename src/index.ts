@@ -14,7 +14,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const PACKAGE_VERSION = '4.3.0';
+const PACKAGE_VERSION = '4.3.1';
 
 const CLI_SUBCOMMANDS: Record<string, { script: string; prependArgs?: string[] }> = {
   'setup-credentials': { script: 'credentials.js', prependArgs: ['setup'] },

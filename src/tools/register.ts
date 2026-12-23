@@ -146,7 +146,7 @@ export function createConnectWiseMcpServer(options: CreateServerOptions = {}): {
   const server = new McpServer(
     {
       name: 'connectwise-psa-readonly',
-      version: '4.3.0',
+      version: '4.3.1',
     },
     {
       instructions:

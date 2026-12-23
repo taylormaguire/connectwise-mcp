@@ -1,6 +1,6 @@
 {
   "name": "connectwise-mcp",
-  "version": "4.3.0",
+  "version": "4.3.1",
   "license": "MIT",
   "description": "Enterprise-hardened ConnectWise PSA (Manage) MCP server (strictly read-only by default, with optional --enable-writes dry-run/confirm/batch/rollback mode), 35-view grouped-sidebar dashboards, Internal Executive Board Pack, Billing Leakage & Project Portfolio audits, multi-vendor reconciliation, KPI Anomaly Alerts, Slack/Teams launchd scheduler, SQLite L2 cache & RPM pacer covering all 1,734 GET endpoints",
   "homepage": "https://github.com/taylormaguire/connectwise-mcp#readme",
