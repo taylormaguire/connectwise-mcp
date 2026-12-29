@@ -195,18 +195,21 @@ export function formatConnectWiseReport(
     if (Array.isArray(vals)) {
       for (let i = 0; i < vals.length; i++) {
         const colName = columns[i] ?? `col_${i}`;
+        if (colName === '__proto__' || colName === 'constructor' || colName === 'prototype') {
+          continue;
+        }
         const v = vals[i];
         if (v !== null && v !== undefined && v !== '') {
           obj[colName] = v;
         }
       }
     }
-    return obj;
+    return pruneResponseData(obj);
   });
 
   return {
     reportName,
-    columns,
+    columns: pruneResponseData(columns),
     rowCount: rows.length,
     rows,
   };
@@ -839,7 +842,7 @@ export function registerDomainTools(
           });
           return {
             reportName,
-            columns: res.data,
+            columns: pruneResponseData(res.data),
           };
         }
 

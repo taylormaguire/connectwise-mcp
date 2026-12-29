@@ -313,7 +313,7 @@ const state: DashboardState = {
   },
 };
 
-const app = new App({ name: 'ConnectWise PSA Dashboard', version: '4.4.1' }, {});
+const app = new App({ name: 'ConnectWise PSA Dashboard', version: '4.4.2' }, {});
 let canSendMessage = false;
 let canUpdateContext = false;
 
@@ -4938,7 +4938,17 @@ async function switchTenantProfile(profile: string): Promise<void> {
 }
 
 async function openFileInAuxPane(filePath: string): Promise<void> {
-  const uri = filePath.startsWith('file://') ? filePath : `file://${encodeURI(filePath)}`;
+  const trimmed = typeof filePath === 'string' ? filePath.trim() : '';
+  const hasControlOrTraversal =
+    !trimmed || /[\x00-\x1f\x7f]/.test(trimmed) || /(?:^|[/\\])\.\.(?:[/\\]|$)/.test(trimmed);
+  const isSafeLocalPath =
+    !hasControlOrTraversal && (trimmed.startsWith('file:///') || trimmed.startsWith('/'));
+  if (!isSafeLocalPath) {
+    state.toast = 'Blocked opening non-local or unsafe file path.';
+    render();
+    return;
+  }
+  const uri = trimmed.startsWith('file:///') ? trimmed : `file://${encodeURI(trimmed)}`;
   try {
     await app.request(
       {
@@ -4948,7 +4958,7 @@ async function openFileInAuxPane(filePath: string): Promise<void> {
       z.object({ isError: z.boolean().optional() }).passthrough()
     );
   } catch {
-    state.toast = `Saved at ${filePath}`;
+    state.toast = `Saved at ${trimmed}`;
     render();
   }
 }

@@ -26,7 +26,12 @@ export interface HttpServerOptions {
   enableWrites?: boolean;
   writeScopes?: string;
   writeProfile?: string;
+  internalNotesOnly?: boolean;
+  writeMinDelayMs?: number;
+  maxWritesPerMinute?: number;
   writeClient?: ConnectWiseWriteClient;
+  /** Per-IP authenticated request rate limit on /mcp per 60s (default 120; 0 disables). */
+  maxRequestsPerMinute?: number;
   /** Opt-in zero-disk ephemeral mode (strictly false by default). */
   ephemeral?: boolean;
   /** Opt-in rolling SQLite retention window in days (1..3650). */
@@ -184,6 +189,9 @@ export async function startHttpMcpServer(
       new ConnectWiseWriteClient({
         scopes: parseWriteScopes(options.writeScopes ?? process.env.CONNECTWISE_WRITE_SCOPES),
         writeProfile: options.writeProfile ?? process.env.CONNECTWISE_WRITE_PROFILE,
+        internalNotesOnly: options.internalNotesOnly,
+        minConfirmDelayMs: options.writeMinDelayMs,
+        maxWritesPerMinute: options.maxWritesPerMinute,
         defaultApiVersion: catalog.apiVersion,
         store: sharedStore,
       }))
@@ -223,6 +231,18 @@ export async function startHttpMcpServer(
   const MAX_AUTH_FAILURES = 20;
   const AUTH_WINDOW_MS = 60_000;
 
+  // Per-IP authenticated request rate limit on /mcp (guards against machine-speed scraping floods)
+  const envHttpRpm = process.env.CONNECTWISE_HTTP_MAX_RPM
+    ? Number.parseInt(process.env.CONNECTWISE_HTTP_MAX_RPM, 10)
+    : NaN;
+  const maxRequestsPerMinute =
+    options.maxRequestsPerMinute !== undefined
+      ? Math.max(0, Math.floor(options.maxRequestsPerMinute))
+      : Number.isFinite(envHttpRpm) && envHttpRpm >= 0
+        ? Math.floor(envHttpRpm)
+        : 120;
+  const ipRequestWindows = new Map<string, { count: number; resetAt: number }>();
+
   let activeStreams = 0;
   const MAX_CONCURRENT_REQUESTS = 50;
   const MAX_HTTP_BODY_BYTES = 1 * 1024 * 1024; // 1 MiB DoS cap on incoming MCP requests
@@ -232,6 +252,9 @@ export async function startHttpMcpServer(
     try {
       // Defensive response headers on every reply
       res.setHeader('x-content-type-options', 'nosniff');
+      res.setHeader('x-frame-options', 'DENY');
+      res.setHeader('referrer-policy', 'no-referrer');
+      res.setHeader('content-security-policy', "default-src 'none'; frame-ancestors 'none'");
       res.setHeader('cache-control', 'no-store');
 
       // 1. Validate Host header strictly against bound host/port (DNS rebinding guard)
@@ -261,7 +284,13 @@ export async function startHttpMcpServer(
       // Minimal unauthenticated health check (no internal metadata disclosure)
       if (reqUrl.pathname === '/health' && req.method === 'GET') {
         res.writeHead(200, { 'content-type': 'application/json' });
-        res.end(JSON.stringify({ status: 'ok', mode: 'read-only', transport: 'streamable-http' }));
+        res.end(
+          JSON.stringify({
+            status: 'ok',
+            mode: writesEnabled ? 'controlled-write-opt-in' : 'read-only',
+            transport: 'streamable-http',
+          })
+        );
         return;
       }
 
@@ -300,6 +329,31 @@ export async function startHttpMcpServer(
         res.writeHead(405, { 'content-type': 'application/json', allow: 'GET, POST, DELETE' });
         res.end(JSON.stringify({ error: 'Method not allowed' }));
         return;
+      }
+
+      if (maxRequestsPerMinute > 0) {
+        const ip = req.socket.remoteAddress ?? 'unknown';
+        const now = Date.now();
+        const cur = ipRequestWindows.get(ip);
+        if (cur && now < cur.resetAt) {
+          if (cur.count >= maxRequestsPerMinute) {
+            const retrySec = Math.max(1, Math.ceil((cur.resetAt - now) / 1000));
+            res.writeHead(429, {
+              'content-type': 'application/json',
+              'retry-after': String(retrySec),
+            });
+            res.end(
+              JSON.stringify({
+                error: `Rate limit exceeded (${maxRequestsPerMinute} requests/minute). Retry later.`,
+              })
+            );
+            return;
+          }
+          cur.count += 1;
+        } else {
+          if (ipRequestWindows.size > 1000) ipRequestWindows.clear();
+          ipRequestWindows.set(ip, { count: 1, resetAt: now + AUTH_WINDOW_MS });
+        }
       }
 
       // Enforce 1 MiB request body cap (both Content-Length header and streaming chunk byte guard)
@@ -460,7 +514,8 @@ export async function startHttpMcpServer(
   const healthUrl = `http://${displayHost}:${actualPort}/health`;
 
   if (!options.quiet) {
-    console.error(`[connectwise-mcp] Read-only Streamable HTTP server listening on ${url}`);
+    const modeLabel = writesEnabled ? 'Controlled-write (opt-in)' : 'Read-only';
+    console.error(`[connectwise-mcp] ${modeLabel} Streamable HTTP server listening on ${url}`);
     console.error(`[connectwise-mcp] Health endpoint: ${healthUrl} (tools: ${toolCount})`);
     if (!isLoopbackHost(host)) {
       console.error(

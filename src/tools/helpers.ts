@@ -1,4 +1,5 @@
 import type { CallToolResult, ToolAnnotations } from '@modelcontextprotocol/sdk/types.js';
+import { sanitizeUntrustedString } from '../api/prune.js';
 import { redactSecrets } from '../config/credentials.js';
 
 export const DASHBOARD_APP_URI = 'ui://connectwise/dashboard.html';
@@ -77,8 +78,9 @@ export function jsonToolResult(
   payload: unknown,
   options: ToolResultOptions = {}
 ): CallToolResult {
-  // Compact JSON saves ~35-50% wire bytes & LLM context tokens vs pretty-printed JSON
-  const fullJson = JSON.stringify(payload);
+  // Compact JSON saves ~35-50% wire bytes & LLM context tokens vs pretty-printed JSON.
+  // Final backstop strips any invisible Unicode Tag smuggling / BiDi overrides even if a tool skipped pruneResponseData.
+  const fullJson = sanitizeUntrustedString(JSON.stringify(payload));
   let text = fullJson;
   if (text.length > MAX_RESPONSE_CHARS) {
     const truncated = text.slice(0, MAX_RESPONSE_CHARS);
@@ -107,7 +109,7 @@ export function jsonToolResult(
 
 export function errorToolResult(err: unknown): CallToolResult {
   const rawMessage = err instanceof Error ? err.message : String(err);
-  const message = redactSecrets(rawMessage);
+  const message = sanitizeUntrustedString(redactSecrets(rawMessage));
   return {
     isError: true,
     content: [{ type: 'text', text: `Error: ${message}` }],

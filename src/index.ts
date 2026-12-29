@@ -15,7 +15,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { missingSqliteHint } from './config/node-version.js';
 
-const PACKAGE_VERSION = '4.4.1';
+const PACKAGE_VERSION = '4.4.2';
 
 const CLI_SUBCOMMANDS: Record<string, { script: string; prependArgs?: string[] }> = {
   'setup-credentials': { script: 'credentials.js', prependArgs: ['setup'] },
@@ -47,6 +47,11 @@ Server Options:
   --enable-writes           Opt-in controlled write mode (OFF by default; POST/PATCH only)
   --write-scopes <list>     notes,time,tickets,agreements,schedule,expenses (default: notes,time)
   --write-profile <name>    Dedicated OS vault profile for write calls (e.g. sandbox)
+  --internal-notes-only     Block client-visible ticket/time notes & emails even in write mode
+  --write-min-delay-ms <ms> Minimum human-review delay between dryRun and confirm (0..60000)
+  --max-writes-per-minute N Sliding-window ceiling on executed writes per 60s (default: 12)
+  --lock-profile            Disable in-session cw_switch_profile tenant switching
+  --http-max-rpm <N>        Per-IP authenticated request rate limit in HTTP mode (default: 120)
   --ephemeral               Opt-in zero-disk mode (:memory: SQLite, no L2 cache, no disk exports)
   --retention-days <N>      Opt-in rolling SQLite retention window in days (1..3650)
   --disable-l2-cache        Disable persistent SQLite L2 lookup cache (keep RAM L1 cache only)
@@ -114,6 +119,11 @@ interface CliFlags {
   enableWrites: boolean;
   writeScopes?: string;
   writeProfile?: string;
+  internalNotesOnly: boolean;
+  writeMinDelayMs?: number;
+  maxWritesPerMinute?: number;
+  lockProfile: boolean;
+  httpMaxRpm?: number;
   ephemeral: boolean;
   retentionDays?: number;
   disableL2Cache: boolean;
@@ -124,6 +134,8 @@ function parseCliFlags(argv: string[]): CliFlags {
     http: false,
     noAuth: false,
     enableWrites: false,
+    internalNotesOnly: false,
+    lockProfile: false,
     ephemeral: false,
     disableL2Cache: false,
   };
@@ -144,6 +156,22 @@ function parseCliFlags(argv: string[]): CliFlags {
       flags.writeProfile = argv[++i];
     } else if (arg.startsWith('--write-profile=')) {
       flags.writeProfile = arg.slice('--write-profile='.length);
+    } else if (arg === '--internal-notes-only') {
+      flags.internalNotesOnly = true;
+    } else if (arg === '--lock-profile') {
+      flags.lockProfile = true;
+    } else if (arg === '--write-min-delay-ms' && argv[i + 1]) {
+      flags.writeMinDelayMs = Number.parseInt(argv[++i]!, 10);
+    } else if (arg.startsWith('--write-min-delay-ms=')) {
+      flags.writeMinDelayMs = Number.parseInt(arg.slice('--write-min-delay-ms='.length), 10);
+    } else if (arg === '--max-writes-per-minute' && argv[i + 1]) {
+      flags.maxWritesPerMinute = Number.parseInt(argv[++i]!, 10);
+    } else if (arg.startsWith('--max-writes-per-minute=')) {
+      flags.maxWritesPerMinute = Number.parseInt(arg.slice('--max-writes-per-minute='.length), 10);
+    } else if (arg === '--http-max-rpm' && argv[i + 1]) {
+      flags.httpMaxRpm = Number.parseInt(argv[++i]!, 10);
+    } else if (arg.startsWith('--http-max-rpm=')) {
+      flags.httpMaxRpm = Number.parseInt(arg.slice('--http-max-rpm='.length), 10);
     } else if (arg === '--host' && argv[i + 1]) {
       flags.host = argv[++i];
     } else if (arg.startsWith('--host=')) {
@@ -200,6 +228,12 @@ async function main(): Promise<void> {
       enableWrites: flags.enableWrites,
       writeScopes: flags.writeScopes,
       writeProfile: flags.writeProfile,
+      internalNotesOnly: flags.internalNotesOnly || undefined,
+      writeMinDelayMs: Number.isFinite(flags.writeMinDelayMs) ? flags.writeMinDelayMs : undefined,
+      maxWritesPerMinute: Number.isFinite(flags.maxWritesPerMinute)
+        ? flags.maxWritesPerMinute
+        : undefined,
+      maxRequestsPerMinute: Number.isFinite(flags.httpMaxRpm) ? flags.httpMaxRpm : undefined,
       ephemeral: flags.ephemeral || undefined,
       retentionDays: Number.isFinite(flags.retentionDays) ? flags.retentionDays : undefined,
       disableL2Cache: flags.disableL2Cache || undefined,
@@ -219,9 +253,15 @@ async function main(): Promise<void> {
   ]);
   const { server, store } = createConnectWiseMcpServer({
     toolset: flags.toolset,
+    lockProfile: flags.lockProfile || undefined,
     enableWrites: flags.enableWrites,
     writeScopes: flags.writeScopes,
     writeProfile: flags.writeProfile,
+    internalNotesOnly: flags.internalNotesOnly || undefined,
+    writeMinDelayMs: Number.isFinite(flags.writeMinDelayMs) ? flags.writeMinDelayMs : undefined,
+    maxWritesPerMinute: Number.isFinite(flags.maxWritesPerMinute)
+      ? flags.maxWritesPerMinute
+      : undefined,
     ephemeral: flags.ephemeral || undefined,
     retentionDays: Number.isFinite(flags.retentionDays) ? flags.retentionDays : undefined,
     disableL2Cache: flags.disableL2Cache || undefined,

@@ -488,9 +488,11 @@ connectwise-mcp install-schedule uninstall digest-morning
 ### Security Architecture
 
 - **Static CI Read-Only Check:** `npm run verify:readonly` verifies all source files and all 1,734 catalog routes on every build (`0` `DELETE`/`PUT` routes).
-- **SSRF & Transport Guards:** `redirect: 'manual'` (blocks redirect credential leaks/downgrades), origin + base-path enforcement, percent-encoded traversal blocking (`%2e%2e`, `%2f`, `%5c`, `%00`), and private/metadata IP blocking on webhooks.
+- **Indirect Prompt Injection & ASCII Smuggling Sanitizer:** Automatically strips invisible **Unicode Tag smuggling (`U+E0000–U+E007F`)**, **BiDi Trojan-Source overrides (`U+202A–U+202E`, `U+2066–U+2069`)**, ASCII-splitting zero-width characters, and **ANSI/OSC-8 terminal escape sequences** across all returned PSA tickets, notes, reports, document previews (with `securityNotice` warnings), and error messages.
+- **Autonomous-Agent & Multi-Tenant Hardening:** Dedicated per-minute write ceiling (`--max-writes-per-minute`, default `12`), opt-in human-review cooldown with anti-spin-loop token revocation (`--write-min-delay-ms=3000`), opt-in client-note/email lock (`--internal-notes-only`), opt-in tenant lock (`--lock-profile`), and per-IP authenticated HTTP rate limiting (`--http-max-rpm`, default `120`).
+- **SSRF & Transport Guards:** `redirect: 'manual'` (blocks redirect credential leaks/downgrades), origin + base-path enforcement, percent-encoded traversal blocking (`%2e%2e`, `%2f`, `%5c`, `%00`), private/metadata IP + DNS-rebinding blocking on webhooks, and strict HTTP security headers (`X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `CSP: default-src 'none'`).
 - **Sensitive Endpoint Denylist:** Blocks 10 risky/side-effecting ConnectWise `GET` families by default (`/testConnection`, `/testCredentials`, `/system/workflows/.../test`, `office365/emailSetups`, `googleemailsetup`, `ssoConfigurations`, `authAnvils`, `callbacks`, `emailTokens`, `paymentProcessors`).
-- **Safe Previews, Exports & Local Storage:** Document text previews block `.env`/key files and redact inline secrets; CSVs neutralize spreadsheet formula injection (`=`, `+`, `-`, `@`); local SQLite & export files enforce `0700`/`0600` permissions, `O_NOFOLLOW` symlink safety, and `PRAGMA secure_delete = ON`; Dashboard UI escapes all DOM text with strict CSP.
+- **Safe Previews, Exports & Local Storage:** Document text previews block non-text/binary files and redact inline secrets (PEM keys, Bearer/Basic auth, AWS/GitHub/Slack/Stripe/JWT/JSON credentials); CSVs neutralize spreadsheet formula injection (`=`, `+`, `-`, `@`); local SQLite & export files enforce `0700`/`0600` permissions, `O_NOFOLLOW` symlink safety, and `PRAGMA secure_delete = ON`; Dashboard UI escapes all DOM text with strict CSP and validates local `file:///` URIs.
 
 ### Local Data Storage & Opt-In Privacy Controls (Laptop-Compromise Hardening)
 
@@ -535,7 +537,7 @@ For high-security laptops or regulated MSP environments, enable any of these **o
 ## 12. Environment Variable Reference
 
 <details>
-<summary><strong>All 27 Supported <code>CONNECTWISE_*</code> Environment Variables</strong> — click to expand</summary>
+<summary><strong>All 32 Supported <code>CONNECTWISE_*</code> Environment Variables</strong> — click to expand</summary>
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
@@ -566,6 +568,11 @@ For high-security laptops or regulated MSP environments, enable any of these **o
 | `CONNECTWISE_WRITE_SCOPES` | `notes,time` | Enabled write scopes (`notes,time,tickets,agreements,schedule,expenses` or `all`) |
 | `CONNECTWISE_WRITE_PROFILE` | *(active profile)* | Dedicated Keychain profile used exclusively for writes |
 | `CONNECTWISE_WRITE_ALLOWED_HOSTS` | *(any HTTPS host)* | Comma-separated hostname allowlist for outbound writes |
+| `CONNECTWISE_INTERNAL_NOTES_ONLY` | `false` | Hard-block client-visible ticket/time notes and client email notifications even in write mode |
+| `CONNECTWISE_WRITE_MIN_DELAY_MS` | `0` | Opt-in minimum human-review delay (`0..60000` ms) between `dryRun` and `confirmToken` (blocks rapid autonomous loops) |
+| `CONNECTWISE_MAX_WRITES_PER_MINUTE` | `12` | Sliding-window ceiling on executed writes per 60 seconds (`0` disables) |
+| `CONNECTWISE_LOCK_PROFILE` | `false` | Disable in-session `cw_switch_profile` tenant switching in stdio mode (always disabled in HTTP mode) |
+| `CONNECTWISE_HTTP_MAX_RPM` | `120` | Per-IP authenticated request rate limit per 60 seconds in `--http` mode (`0` disables) |
 
 </details>
 
@@ -591,7 +598,7 @@ npm run compile-spec -- /path/to/connectwise-openapi.json   # Recompile 1,734-en
 npm run verify:readonly                                     # Verify GET-only default & zero DELETE/PUT
 npm run typecheck                                           # TypeScript check
 npm run build                                               # Build single-file UI + dist/
-npm test                                                    # Full offline mocked Vitest suite (52 tests)
+npm test                                                    # Full offline mocked Vitest suite (74 tests)
 ```
 
 - **`401` / `403` errors:** Run `connectwise-mcp doctor` to pinpoint which module needs **Inquire = All** in your ConnectWise Security Role.
@@ -601,7 +608,7 @@ npm test                                                    # Full offline mocke
 
 ### Community & Documentation Links
 
-- [CHANGELOG.md](./CHANGELOG.md) — Complete release history (`v1.2.0` – `v4.4.1`)
+- [CHANGELOG.md](./CHANGELOG.md) — Complete release history (`v1.2.0` – `v4.4.2`)
 - [SECURITY.md](./SECURITY.md) — Security architecture & private vulnerability reporting
 - [CONTRIBUTING.md](./CONTRIBUTING.md) — Contributor guidelines & CI invariants
 - [CODE_OF_CONDUCT.md](./CODE_OF_CONDUCT.md) — Community standards

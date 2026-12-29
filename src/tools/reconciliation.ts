@@ -186,7 +186,7 @@ export function productSimilarity(aRaw: string, bRaw: string): number {
  * Parses a lightweight CSV (such as a Pax8 subscriptions or invoice export) into VendorSubscriptionInput[].
  * Supports headers like Company / Company Name, Product / Product Name, SKU / Product ID, Quantity / Qty, Price / Unit Cost, Term, Status.
  */
-export function parseVendorCsv(csvText: string): VendorSubscriptionInput[] {
+export function parseVendorCsv(csvText: string, maxRows = 1000): VendorSubscriptionInput[] {
   const lines = csvText
     .split(/\r?\n/)
     .map((l) => l.trim())
@@ -278,6 +278,11 @@ export function parseVendorCsv(csvText: string): VendorSubscriptionInput[] {
 
   const items: VendorSubscriptionInput[] = [];
   for (const line of lines.slice(1)) {
+    if (items.length >= maxRows) {
+      throw new Error(
+        `Vendor CSV exceeds maximum of ${maxRows} data rows per reconciliation call. Filter by company or split into batches.`
+      );
+    }
     const cols = parseRow(line);
     const companyName = cols[iCompany] ?? '';
     const productName = cols[iProduct] ?? '';

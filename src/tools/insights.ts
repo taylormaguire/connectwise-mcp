@@ -770,13 +770,14 @@ export function registerInsightsTools(
           return {
             activeProfile: active,
             availableProfiles: mergedProfiles,
+            profileSwitchingLocked: !allowProfileSwitch,
             hint: 'Add additional profiles via `npm run setup-credentials -- --profile sandbox`.',
           };
         }
 
         if (!allowProfileSwitch) {
           throw new Error(
-            'In-session profile switching is disabled in shared multi-client HTTP mode to prevent cross-tenant session interference. Start separate HTTP instances per --profile instead.'
+            'In-session profile switching is locked (--lock-profile / CONNECTWISE_LOCK_PROFILE=true or shared HTTP mode) to prevent cross-tenant pivoting. Start a separate instance with --profile instead.'
           );
         }
         if (!args.profile?.trim()) {

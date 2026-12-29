@@ -135,6 +135,12 @@ export interface WriteClientOptions {
   defaultApiVersion: string;
   store?: LocalInsightsStore;
   maxRpm?: number;
+  /** Hard sliding-window ceiling on executed writes per 60 seconds (default 12 live; 0 disables). */
+  maxWritesPerMinute?: number;
+  /** Opt-in human-review cooldown (ms) required between dryRun=true and confirmToken execution (default 0). */
+  minConfirmDelayMs?: number;
+  /** Opt-in hard lock blocking client-visible notes & email notifications even when write mode is enabled. */
+  internalNotesOnly?: boolean;
   planTtlMs?: number;
 }
 
@@ -158,8 +164,10 @@ export interface PendingBatchWritePlan {
   itemCount: number;
   items: Array<BatchWriteOperation & { resolvedPath: string }>;
   createdAt: string;
+  createdAtMs: number;
   expiresAt: string;
   expiresAtMs: number;
+  prematureAttempts: number;
 }
 
 export interface PendingWritePlan {
@@ -176,13 +184,18 @@ export interface PendingWritePlan {
   before?: unknown;
   payload: unknown;
   createdAt: string;
+  createdAtMs: number;
   expiresAt: string;
   expiresAtMs: number;
+  prematureAttempts: number;
 }
 
 const MAX_PENDING_PLANS = 100;
 const DEFAULT_PLAN_TTL_MS = 5 * 60_000; // 5 minutes
 const MAX_RESPONSE_BYTES = 2 * 1024 * 1024; // 2 MiB
+const DEFAULT_MAX_WRITES_PER_MINUTE = 12;
+const MAX_CONFIRM_DELAY_MS = 60_000;
+const MAX_PREMATURE_CONFIRM_ATTEMPTS = 3;
 
 async function readBoundedWriteResponse(response: Response, maxBytes: number): Promise<string> {
   if (!response.body) return '';
@@ -276,6 +289,9 @@ function assertSafeTargetUrl(url: string, config: ConnectWiseConfig, allowedHost
 export class ConnectWiseWriteClient {
   readonly scopes: ReadonlySet<WriteScope>;
   readonly writeProfile?: string;
+  readonly internalNotesOnly: boolean;
+  readonly maxWritesPerMinute: number;
+  readonly minConfirmDelayMs: number;
   private readonly allowedHosts?: Set<string>;
   private readonly configLoader: (profile?: string) => ConnectWiseConfig;
   private readonly fetchImpl: typeof fetch;
@@ -285,6 +301,7 @@ export class ConnectWiseWriteClient {
   private readonly hmacKey: Buffer;
   private readonly pendingPlans = new Map<string, PendingWritePlan>();
   private readonly pendingBatchPlans = new Map<string, PendingBatchWritePlan>();
+  private readonly recentWriteTimestamps: number[] = [];
 
   constructor(options: WriteClientOptions) {
     if (options.scopes.size === 0) {
@@ -292,6 +309,34 @@ export class ConnectWiseWriteClient {
     }
     this.scopes = new Set(options.scopes);
     this.writeProfile = options.writeProfile?.trim() || undefined;
+    this.internalNotesOnly =
+      options.internalNotesOnly === true ||
+      (options.internalNotesOnly !== false &&
+        process.env.CONNECTWISE_INTERNAL_NOTES_ONLY?.trim().toLowerCase() === 'true');
+
+    const envMaxWpm = process.env.CONNECTWISE_MAX_WRITES_PER_MINUTE
+      ? Number.parseInt(process.env.CONNECTWISE_MAX_WRITES_PER_MINUTE, 10)
+      : NaN;
+    this.maxWritesPerMinute =
+      options.maxWritesPerMinute !== undefined
+        ? Math.max(0, Math.floor(options.maxWritesPerMinute))
+        : Number.isFinite(envMaxWpm) && envMaxWpm >= 0
+          ? Math.floor(envMaxWpm)
+          : options.fetchImpl
+            ? 0
+            : DEFAULT_MAX_WRITES_PER_MINUTE;
+
+    const envMinDelay = process.env.CONNECTWISE_WRITE_MIN_DELAY_MS
+      ? Number.parseInt(process.env.CONNECTWISE_WRITE_MIN_DELAY_MS, 10)
+      : NaN;
+    const rawMinDelay =
+      options.minConfirmDelayMs !== undefined
+        ? options.minConfirmDelayMs
+        : Number.isFinite(envMinDelay) && envMinDelay >= 0
+          ? envMinDelay
+          : 0;
+    this.minConfirmDelayMs = Math.min(MAX_CONFIRM_DELAY_MS, Math.max(0, Math.floor(rawMinDelay)));
+
     const rawEnvHosts = process.env.CONNECTWISE_WRITE_ALLOWED_HOSTS?.trim();
     const hostList =
       options.allowedHosts ??
@@ -332,11 +377,28 @@ export class ConnectWiseWriteClient {
     return this.scopes.has(scope);
   }
 
+  private assertWriteRateBudget(requestedCount = 1): void {
+    if (this.maxWritesPerMinute <= 0) return;
+    const cutoff = Date.now() - 60_000;
+    while (this.recentWriteTimestamps.length > 0 && this.recentWriteTimestamps[0]! < cutoff) {
+      this.recentWriteTimestamps.shift();
+    }
+    if (this.recentWriteTimestamps.length + requestedCount > this.maxWritesPerMinute) {
+      throw new Error(
+        `Write rate ceiling reached (${this.recentWriteTimestamps.length}/${this.maxWritesPerMinute} executed writes in the last 60s). ` +
+          'Wait before executing additional ConnectWise mutations (configurable via CONNECTWISE_MAX_WRITES_PER_MINUTE).'
+      );
+    }
+  }
+
   getStatus(): {
     enabled: true;
     scopes: WriteScope[];
     writeProfile: string;
     allowedHosts: string[] | null;
+    internalNotesOnly: boolean;
+    maxWritesPerMinute: number;
+    minConfirmDelayMs: number;
     pendingPlansCount: number;
   } {
     this.pruneExpiredPlans();
@@ -345,6 +407,9 @@ export class ConnectWiseWriteClient {
       scopes: [...this.scopes],
       writeProfile: this.writeProfile ?? process.env.CONNECTWISE_PROFILE ?? 'default',
       allowedHosts: this.allowedHosts ? [...this.allowedHosts] : null,
+      internalNotesOnly: this.internalNotesOnly,
+      maxWritesPerMinute: this.maxWritesPerMinute,
+      minConfirmDelayMs: this.minConfirmDelayMs,
       pendingPlansCount: this.pendingPlans.size + this.pendingBatchPlans.size,
     };
   }
@@ -434,8 +499,10 @@ export class ConnectWiseWriteClient {
       before: input.before,
       payload: input.payload,
       createdAt: new Date(nowMs).toISOString(),
+      createdAtMs: nowMs,
       expiresAt: new Date(nowMs + this.planTtlMs).toISOString(),
       expiresAtMs: nowMs + this.planTtlMs,
+      prematureAttempts: 0,
     };
 
     this.pendingPlans.set(token, plan);
@@ -466,6 +533,30 @@ export class ConnectWiseWriteClient {
     status: number;
     data: T;
   }> {
+    return this.executeConfirmedInternal<T>(input, false);
+  }
+
+  private async executeConfirmedInternal<T = Record<string, unknown>>(
+    input: {
+      confirmToken: string;
+      tool: string;
+      method: AllowedWriteMethod;
+      routeTemplate: string;
+      pathParams?: Record<string, number>;
+      payload: unknown;
+      activeProfile?: string;
+      verifyConcurrency?: () => Promise<string | undefined>;
+    },
+    skipConfirmDelay: boolean
+  ): Promise<{
+    executed: true;
+    auditId?: number;
+    method: AllowedWriteMethod;
+    resolvedPath: string;
+    profile: string;
+    status: number;
+    data: T;
+  }> {
     const rule = this.assertAllowedRoute(input.method, input.routeTemplate);
     const resolvedPath = resolveRoutePath(input.routeTemplate, input.pathParams);
     const config = this.getWriteConfig(input.activeProfile);
@@ -480,6 +571,27 @@ export class ConnectWiseWriteClient {
         'Invalid, expired, or already-used confirmToken. Re-run with dryRun=true to preview changes and obtain a fresh confirmToken.'
       );
     }
+
+    // Opt-in human-review cooldown blocks sub-second autonomous dryRun -> confirm loops
+    if (!skipConfirmDelay && this.minConfirmDelayMs > 0) {
+      const elapsedMs = Date.now() - plan.createdAtMs;
+      if (elapsedMs < this.minConfirmDelayMs) {
+        plan.prematureAttempts += 1;
+        if (plan.prematureAttempts >= MAX_PREMATURE_CONFIRM_ATTEMPTS) {
+          this.pendingPlans.delete(token);
+          throw new Error(
+            'confirmToken revoked after repeated premature confirmation attempts during the human-review cooldown window. Re-run with dryRun=true.'
+          );
+        }
+        const waitSec = ((this.minConfirmDelayMs - elapsedMs) / 1000).toFixed(1);
+        throw new Error(
+          `Human-review cooldown active (${this.minConfirmDelayMs}ms minimum between dryRun and confirm). Wait ${waitSec}s and ensure explicit human approval before re-confirming.`
+        );
+      }
+    }
+
+    // Enforce dedicated sliding-window write ceiling BEFORE consuming token or hitting ConnectWise
+    this.assertWriteRateBudget(1);
 
     // Consume immediately (strictly single-use — prevents any replay or double-submit)
     this.pendingPlans.delete(token);
@@ -533,6 +645,9 @@ export class ConnectWiseWriteClient {
     ).toString('base64');
 
     await this.pacer.acquire();
+    if (this.maxWritesPerMinute > 0) {
+      this.recentWriteTimestamps.push(Date.now());
+    }
 
     let response: Response;
     try {
@@ -707,8 +822,10 @@ export class ConnectWiseWriteClient {
       itemCount: resolvedItems.length,
       items: resolvedItems,
       createdAt: new Date(nowMs).toISOString(),
+      createdAtMs: nowMs,
       expiresAt: new Date(nowMs + this.planTtlMs).toISOString(),
       expiresAtMs: nowMs + this.planTtlMs,
+      prematureAttempts: 0,
     };
     this.pendingBatchPlans.set(token, plan);
     return plan;
@@ -750,6 +867,23 @@ export class ConnectWiseWriteClient {
         'Invalid, expired, or already-used batch confirmToken. Re-run with dryRun=true to generate a fresh batch token.'
       );
     }
+    if (this.minConfirmDelayMs > 0) {
+      const elapsedMs = Date.now() - plan.createdAtMs;
+      if (elapsedMs < this.minConfirmDelayMs) {
+        plan.prematureAttempts += 1;
+        if (plan.prematureAttempts >= MAX_PREMATURE_CONFIRM_ATTEMPTS) {
+          this.pendingBatchPlans.delete(token);
+          throw new Error(
+            'Batch confirmToken revoked after repeated premature confirmation attempts during the human-review cooldown window. Re-run with dryRun=true.'
+          );
+        }
+        const waitSec = ((this.minConfirmDelayMs - elapsedMs) / 1000).toFixed(1);
+        throw new Error(
+          `Human-review cooldown active (${this.minConfirmDelayMs}ms minimum between dryRun and confirm). Wait ${waitSec}s and ensure explicit human approval before re-confirming.`
+        );
+      }
+    }
+    this.assertWriteRateBudget(plan.items.length);
     // Single-use immediate consumption
     this.pendingBatchPlans.delete(token);
 
@@ -800,18 +934,21 @@ export class ConnectWiseWriteClient {
         activeProfile: input.activeProfile,
       });
       try {
-        const res = await this.executeConfirmed({
-          confirmToken: single.token,
-          tool: input.tool,
-          method: item.method,
-          routeTemplate: item.routeTemplate,
-          pathParams: item.pathParams,
-          payload: item.payload,
-          activeProfile: input.activeProfile,
-          verifyConcurrency: input.verifyItemConcurrency
-            ? () => input.verifyItemConcurrency!(item)
-            : undefined,
-        });
+        const res = await this.executeConfirmedInternal(
+          {
+            confirmToken: single.token,
+            tool: input.tool,
+            method: item.method,
+            routeTemplate: item.routeTemplate,
+            pathParams: item.pathParams,
+            payload: item.payload,
+            activeProfile: input.activeProfile,
+            verifyConcurrency: input.verifyItemConcurrency
+              ? () => input.verifyItemConcurrency!(item)
+              : undefined,
+          },
+          true
+        );
         results.push({
           key: item.key,
           status: 'executed',

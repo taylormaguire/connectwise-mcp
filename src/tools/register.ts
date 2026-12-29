@@ -38,10 +38,14 @@ export interface CreateServerOptions {
    */
   toolset?: string;
   /**
-   * Allow in-session `cw_switch_profile` mutations (true for single-user stdio;
-   * disabled automatically in multi-client Streamable HTTP mode).
+   * Allow in-session `cw_switch_profile` mutations (true for single-user stdio unless
+   * `--lock-profile` / `CONNECTWISE_LOCK_PROFILE=true` is set; disabled automatically in HTTP mode).
    */
   allowProfileSwitch?: boolean;
+  /**
+   * Opt-in hard lock preventing in-session `cw_switch_profile` tenant pivoting (default false).
+   */
+  lockProfile?: boolean;
   /**
    * Explicitly unlock opt-in non-destructive write tools (strictly FALSE by default).
    */
@@ -55,6 +59,18 @@ export interface CreateServerOptions {
    * Optional dedicated Keychain profile for write operations (defaults to active profile).
    */
   writeProfile?: string;
+  /**
+   * Opt-in hard lock blocking client-visible ticket/time notes and email notifications in write mode.
+   */
+  internalNotesOnly?: boolean;
+  /**
+   * Opt-in minimum human-review delay (ms) between dryRun=true and confirmToken execution.
+   */
+  writeMinDelayMs?: number;
+  /**
+   * Hard sliding-window ceiling on executed writes per 60 seconds (default 12 live).
+   */
+  maxWritesPerMinute?: number;
   /**
    * Optional pre-constructed ConnectWiseWriteClient (used by tests & shared HTTP mode).
    */
@@ -155,6 +171,11 @@ export function createConnectWiseMcpServer(options: CreateServerOptions = {}): {
     (options.enableWrites !== false &&
       process.env.CONNECTWISE_ENABLE_WRITES?.trim().toLowerCase() === 'true');
 
+  const profileLocked =
+    options.allowProfileSwitch === false ||
+    options.lockProfile === true ||
+    process.env.CONNECTWISE_LOCK_PROFILE?.trim().toLowerCase() === 'true';
+
   let writeClient: ConnectWiseWriteClient | undefined;
   if (writesEnabled) {
     if (options.writeClient) {
@@ -166,6 +187,9 @@ export function createConnectWiseMcpServer(options: CreateServerOptions = {}): {
       writeClient = new ConnectWiseWriteClient({
         scopes,
         writeProfile: options.writeProfile ?? process.env.CONNECTWISE_WRITE_PROFILE,
+        internalNotesOnly: options.internalNotesOnly,
+        minConfirmDelayMs: options.writeMinDelayMs,
+        maxWritesPerMinute: options.maxWritesPerMinute,
         defaultApiVersion: catalog.apiVersion,
         store,
       });
@@ -181,7 +205,7 @@ export function createConnectWiseMcpServer(options: CreateServerOptions = {}): {
   const server = new McpServer(
     {
       name: 'connectwise-psa-readonly',
-      version: '4.4.1',
+      version: '4.4.2',
     },
     {
       instructions:
@@ -208,7 +232,7 @@ export function createConnectWiseMcpServer(options: CreateServerOptions = {}): {
   registerReconciliationTools(target, client, store);
   registerQbrTools(target, client, resolver, { ephemeral });
   registerInsightsTools(target, client, resolver, store, {
-    allowProfileSwitch: options.allowProfileSwitch,
+    allowProfileSwitch: !profileLocked,
   });
   registerScorecardTools(target, client, resolver);
   registerAuditTools(target, client, resolver);
@@ -230,6 +254,7 @@ export function createConnectWiseMcpServer(options: CreateServerOptions = {}): {
     ephemeral,
     retentionDays,
     disableL2Cache,
+    profileLocked,
   });
   registerPrompts(server, resolver);
   registerResources(server, client, resolver);

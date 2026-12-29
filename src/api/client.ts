@@ -9,6 +9,7 @@ import { validateProfileName } from '../config/keychain.js';
 import type { LocalInsightsStore } from '../storage/snapshots.js';
 import { ReadOnlyAuditLogger } from './audit-log.js';
 import { TtlCache } from './cache.js';
+import { stripHiddenUnicode } from './prune.js';
 
 export interface ConnectWiseGetOptions {
   path: string;
@@ -906,6 +907,7 @@ export class ConnectWiseReadOnlyClient {
     byteLength: number;
     truncated: boolean;
     text: string;
+    securityNotice?: string;
   }> {
     const startedAt = Date.now();
     const { endpoint, resolvedPath } = this.catalog.resolveAllowedPath(
@@ -960,13 +962,19 @@ export class ConnectWiseReadOnlyClient {
       durationMs: Date.now() - startedAt,
     });
 
-    const sanitizedText = redactInlineSecrets(buffer.toString('utf8'));
+    const redactedText = redactInlineSecrets(buffer.toString('utf8'));
+    const { text: sanitizedText, strippedCount } = stripHiddenUnicode(redactedText);
     return {
       resolvedPath,
       contentType,
       byteLength: Number.isFinite(declaredLength) ? declaredLength : buffer.length,
       truncated,
       text: sanitizedText,
+      ...(strippedCount > 0
+        ? {
+            securityNotice: `Stripped ${strippedCount} hidden Unicode tag, BiDi override, or terminal escape sequence(s) from untrusted document text.`,
+          }
+        : {}),
     };
   }
 
@@ -1132,7 +1140,7 @@ export function parseLinkHeader(header: string | null): {
       const pageParam = u.searchParams.get('page');
       if (!pageParam) continue;
       const pageNum = Number.parseInt(pageParam, 10);
-      if (!Number.isFinite(pageNum)) continue;
+      if (!Number.isInteger(pageNum) || pageNum < 1 || pageNum > 100_000) continue;
       if (rel === 'next') result.nextPage = pageNum;
       if (rel === 'last') result.lastPage = pageNum;
     } catch {
@@ -1244,9 +1252,21 @@ async function safeReadText(response: Response, maxChars: number): Promise<strin
 
 export function redactInlineSecrets(text: string): string {
   return text
-    .replace(/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g, '[REDACTED PRIVATE KEY]')
-    .replace(/(Authorization:\s*(?:Bearer|Basic)\s+)[^\s\r\n]+/gi, '$1[REDACTED]')
-    .replace(/\b((?:api[_-]?key|private[_-]?key|client[_-]?secret|password|passwd|secret|token)\s*[:=]\s*["']?)[^\s"'\r\n;]{6,}/gi, '$1[REDACTED]');
+    .replace(
+      /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g,
+      '[REDACTED PRIVATE KEY]'
+    )
+    .replace(/(Authorization:\s*(?:Bearer|Basic)\s+)[^\s\r\n"']+/gi, '$1[REDACTED]')
+    .replace(/\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g, '[REDACTED AWS KEY]')
+    .replace(/\b(?:gh[pousr]_[A-Za-z0-9_]{30,}|github_pat_[A-Za-z0-9_]{22,})\b/g, '[REDACTED GITHUB TOKEN]')
+    .replace(/\bxox[baprs]-[0-9A-Za-z-]{10,}\b/g, '[REDACTED SLACK TOKEN]')
+    .replace(/\b[sr]k_(?:live|test)_[0-9A-Za-z]{20,}\b/g, '[REDACTED STRIPE KEY]')
+    .replace(/\bsk-(?:proj-|ant-)?[A-Za-z0-9_-]{24,}\b/g, '[REDACTED API KEY]')
+    .replace(/\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g, '[REDACTED JWT]')
+    .replace(
+      /((?:["']?)(?:api[_-]?key|apikey|private[_-]?key|privatekey|client[_-]?secret|clientsecret|access[_-]?token|accesstoken|refresh[_-]?token|refreshtoken|sharedaccesskey|accountkey|connection[_-]?string|password|passwd|pwd|secret|token)(?:["']?)\s*[:=]\s*["']?)[^\s"'\r\n;,}]{6,}/gi,
+      '$1[REDACTED]'
+    );
 }
 
 function formatHttpError(

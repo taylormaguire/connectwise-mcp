@@ -2,6 +2,18 @@
 
 All notable changes to the ConnectWise PSA MCP Server (`connectwise-mcp`) are documented in this file.
 
+## [4.4.2] — 2026-12-29
+
+### Security
+- **Invisible Unicode / ASCII Smuggling & ANSI Escape Sanitization:** Added automatic recursive sanitization (`stripHiddenUnicode` / `sanitizeUntrustedString`) stripping **Unicode Tag smuggling (`U+E0000–U+E007F`)**, **BiDi Trojan-Source overrides/isolates (`U+202A–U+202E`, `U+2066–U+2069`)**, zero-width ASCII keyword-splitters, and **ANSI/OSC-8 terminal escape sequences** across all pruned PSA responses, SQL reports, document text previews (with `securityNotice` alerts when stripped), and tool responses/errors — while preserving accents, CJK, and emoji ZWJ ligatures.
+- **ARTEX-Style Autonomous Loop & Multi-Tenant Hardening:**
+  - Added dedicated sliding-window per-minute write ceiling (`--max-writes-per-minute` / `CONNECTWISE_MAX_WRITES_PER_MINUTE`, default `12`) enforced across single and batch write executions.
+  - Added opt-in human-review confirmation cooldown (`--write-min-delay-ms` / `CONNECTWISE_WRITE_MIN_DELAY_MS`, `0..60000` ms) with automatic token revocation after 3 premature spin-loop attempts.
+  - Added opt-in client-facing communication lock (`--internal-notes-only` / `CONNECTWISE_INTERNAL_NOTES_ONLY=true`) hard-blocking customer-visible ticket/time notes and client email notifications even when `--enable-writes` is active.
+  - Added opt-in cross-tenant switching lock (`--lock-profile` / `CONNECTWISE_LOCK_PROFILE=true`) disabling in-session `cw_switch_profile` pivoting in stdio mode.
+- **Streamable HTTP Hardening:** Added per-IP authenticated request rate limiting (`--http-max-rpm` / `CONNECTWISE_HTTP_MAX_RPM`, default `120` req/min with `429` + `Retry-After`), added `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, and `Content-Security-Policy: default-src 'none'; frame-ancestors 'none'` headers, and fixed `GET /health` to accurately report `mode: "controlled-write-opt-in"` when `--enable-writes` is enabled.
+- **Expanded Document DLP & Defense-in-Depth Guards:** Expanded `redactInlineSecrets()` to cover AWS keys (`AKIA`/`ASIA`), GitHub PATs, Slack tokens, Stripe keys, OpenAI/Anthropic-style `sk-` keys, JWTs, and JSON/camelCase secret fields; added local-URI scheme & traversal validation in Dashboard `openFileInAuxPane`; blocked prototype-pollution column names in `formatConnectWiseReport()`; bounded `parseLinkHeader()` page integers (`1..100000`); and enforced early row caps in `parseVendorCsv()`.
+
 ## [4.4.1] — 2026-12-29
 
 ### Security

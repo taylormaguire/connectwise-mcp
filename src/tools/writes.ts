@@ -281,6 +281,14 @@ export function registerWriteTools(
               'At least one of internalAnalysisFlag, detailDescriptionFlag, or resolutionFlag must be true.'
             );
           }
+          if (
+            writeClient.internalNotesOnly &&
+            (args.detailDescriptionFlag || args.resolutionFlag || args.processNotifications)
+          ) {
+            throw new Error(
+              'Client-visible ticket notes and email notifications are blocked because --internal-notes-only (CONNECTWISE_INTERNAL_NOTES_ONLY=true) is enabled. Set internalAnalysisFlag=true, detailDescriptionFlag=false, resolutionFlag=false, and processNotifications=false.'
+            );
+          }
 
           const ticketRes = await readClient.get<Record<string, unknown>>({
             path: '/service/tickets/{id}',
@@ -516,6 +524,14 @@ export function registerWriteTools(
           }
           if (!args.notes?.trim() && !args.internalNotes?.trim()) {
             throw new Error('Provide either notes or internalNotes for time-entry hygiene.');
+          }
+          if (
+            writeClient.internalNotesOnly &&
+            (args.addToDetailDescriptionFlag || args.addToResolutionFlag)
+          ) {
+            throw new Error(
+              'Client-visible time entry notes are blocked because --internal-notes-only (CONNECTWISE_INTERNAL_NOTES_ONLY=true) is enabled. Keep addToInternalAnalysisFlag=true and leave detail/resolution flags false.'
+            );
           }
 
           const member = await resolver.resolveMember({ memberSearch: args.memberIdentifier });

@@ -144,6 +144,7 @@ export function registerUtilityTools(
     ephemeral?: boolean;
     retentionDays?: number;
     disableL2Cache?: boolean;
+    profileLocked?: boolean;
   }
 ): void {
   // 1. Export large query or SQL report to CSV / Markdown
@@ -302,7 +303,7 @@ export function registerUtilityTools(
         const totalCacheLookups = before.hits + before.misses;
         return {
           server: 'connectwise-psa-readonly',
-          version: '4.4.1',
+          version: '4.4.2',
           mode: metaInfo.writeClient ? 'controlled-write-opt-in' : 'strictly-read-only',
           writeMode: metaInfo.writeClient
             ? metaInfo.writeClient.getStatus()
@@ -311,6 +312,8 @@ export function registerUtilityTools(
             ephemeralMode: Boolean(metaInfo.ephemeral),
             l2DiskCacheDisabled: Boolean(metaInfo.disableL2Cache),
             retentionDays: metaInfo.retentionDays ?? null,
+            profileLocked: Boolean(metaInfo.profileLocked),
+            unicodeSmugglingSanitizer: true,
             credentialVault: {
               backend: getCredentialVaultBackend(),
               label: describeCredentialVaultBackend(),
