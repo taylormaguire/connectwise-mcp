@@ -91,10 +91,20 @@ if (/\b(DELETE|PUT)\b/.test(writeClientSrc.replace(/\/\*[\s\S]*?\*\//g, '').repl
   violations.push('src/api/write-client.ts — non-comment reference to DELETE or PUT detected.');
 }
 
-// 3. Verify webhook sender explicitly refuses ConnectWise domains
+// 3. Verify webhook sender explicitly refuses ConnectWise domains and sanitizes mentions/links
 const webhookSrc = fs.readFileSync(path.join(srcDir, 'cli', 'webhook.ts'), 'utf8');
 if (!webhookSrc.includes('myconnectwise.net') || !webhookSrc.includes('connectwise.com')) {
   violations.push('src/cli/webhook.ts — missing ConnectWise domain refusal guardrail.');
+}
+if (!webhookSrc.includes('sanitizeWebhookText') || !webhookSrc.includes('allowed_mentions')) {
+  violations.push('src/cli/webhook.ts — missing webhook mention/link sanitization guardrail.');
+}
+
+// 3b. Verify Unicode/ASCII-smuggling sanitizer remains wired into prune.ts & helpers.ts
+const pruneSrc = fs.readFileSync(path.join(srcDir, 'api', 'prune.ts'), 'utf8');
+const helpersSrc = fs.readFileSync(path.join(srcDir, 'tools', 'helpers.ts'), 'utf8');
+if (!pruneSrc.includes('stripHiddenUnicode') || !helpersSrc.includes('sanitizeUntrustedString')) {
+  violations.push('src/api/prune.ts or src/tools/helpers.ts — missing invisible Unicode smuggling sanitizer.');
 }
 
 // 4. Verify compiled catalog remains strictly GET-only

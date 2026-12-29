@@ -282,6 +282,9 @@ function parseInstallArgs(argv: string[]): {
   enableWrites: boolean;
   writeScopes?: string;
   writeProfile?: string;
+  internalNotesOnly: boolean;
+  writeMinDelayMs?: number;
+  lockProfile: boolean;
   projectLocal: boolean;
   dryRun: boolean;
   useNpx: boolean;
@@ -296,6 +299,9 @@ function parseInstallArgs(argv: string[]): {
   let enableWrites = false;
   let writeScopes: string | undefined;
   let writeProfile: string | undefined;
+  let internalNotesOnly = false;
+  let writeMinDelayMs: number | undefined;
+  let lockProfile = false;
   let projectLocal = false;
   let dryRun = false;
   let useNpx = false;
@@ -340,6 +346,22 @@ function parseInstallArgs(argv: string[]): {
       writeProfile = argv[++i]!;
     } else if (arg.startsWith('--write-profile=')) {
       writeProfile = arg.slice('--write-profile='.length);
+    } else if (arg === '--internal-notes-only') {
+      internalNotesOnly = true;
+    } else if (arg === '--lock-profile') {
+      lockProfile = true;
+    } else if (arg === '--write-min-delay-ms' && argv[i + 1]) {
+      const ms = Number.parseInt(argv[++i]!, 10);
+      if (!Number.isFinite(ms) || ms < 0 || ms > 60_000) {
+        throw new Error('--write-min-delay-ms must be an integer between 0 and 60000.');
+      }
+      writeMinDelayMs = ms;
+    } else if (arg.startsWith('--write-min-delay-ms=')) {
+      const ms = Number.parseInt(arg.slice('--write-min-delay-ms='.length), 10);
+      if (!Number.isFinite(ms) || ms < 0 || ms > 60_000) {
+        throw new Error('--write-min-delay-ms must be an integer between 0 and 60000.');
+      }
+      writeMinDelayMs = ms;
     } else if (arg === '--name' && argv[i + 1]) {
       name = argv[++i]!;
     } else if (arg.startsWith('--name=')) {
@@ -365,6 +387,9 @@ function parseInstallArgs(argv: string[]): {
     enableWrites,
     writeScopes,
     writeProfile,
+    internalNotesOnly,
+    writeMinDelayMs,
+    lockProfile,
     projectLocal,
     dryRun,
     useNpx,
@@ -413,11 +438,20 @@ function main(): void {
   if (parsed.retentionDays) {
     args.push(`--retention-days=${parsed.retentionDays}`);
   }
+  if (parsed.lockProfile) {
+    args.push('--lock-profile');
+  }
   if (parsed.enableWrites) {
     const validatedScopes = [...parseWriteScopes(parsed.writeScopes)].join(',');
     args.push('--enable-writes', `--write-scopes=${validatedScopes}`);
     if (parsed.writeProfile) {
       args.push(`--write-profile=${validateProfileName(parsed.writeProfile)}`);
+    }
+    if (parsed.internalNotesOnly) {
+      args.push('--internal-notes-only');
+    }
+    if (parsed.writeMinDelayMs !== undefined && parsed.writeMinDelayMs > 0) {
+      args.push(`--write-min-delay-ms=${parsed.writeMinDelayMs}`);
     }
   }
 

@@ -1,4 +1,5 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { ReadOnlyAuditLogger } from '../api/audit-log.js';
 import { ConnectWiseReadOnlyClient } from '../api/client.js';
 import { ConnectWiseEntityResolver } from '../api/resolver.js';
 import {
@@ -155,6 +156,7 @@ export function createConnectWiseMcpServer(options: CreateServerOptions = {}): {
     options.client ??
     new ConnectWiseReadOnlyClient({
       catalog,
+      auditLogger: ephemeral ? new ReadOnlyAuditLogger(undefined, { disabled: true }) : undefined,
       persistentStore: disableL2Cache ? undefined : store,
     });
   if (!disableL2Cache) {
@@ -205,7 +207,7 @@ export function createConnectWiseMcpServer(options: CreateServerOptions = {}): {
   const server = new McpServer(
     {
       name: 'connectwise-psa-readonly',
-      version: '4.4.2',
+      version: '4.4.3',
     },
     {
       instructions:

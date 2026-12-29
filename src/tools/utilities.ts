@@ -303,7 +303,7 @@ export function registerUtilityTools(
         const totalCacheLookups = before.hits + before.misses;
         return {
           server: 'connectwise-psa-readonly',
-          version: '4.4.2',
+          version: '4.4.3',
           mode: metaInfo.writeClient ? 'controlled-write-opt-in' : 'strictly-read-only',
           writeMode: metaInfo.writeClient
             ? metaInfo.writeClient.getStatus()

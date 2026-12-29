@@ -522,7 +522,8 @@ export class LocalInsightsStore {
       const json = JSON.stringify(value);
       // Cap single cached payload at 4 MiB to keep SQLite nimble
       if (json.length > 4 * 1024 * 1024) return;
-      const expiresAtMs = Date.now() + ttlMs;
+      const now = Date.now();
+      const expiresAtMs = now + ttlMs;
       this.stmt(
         'upsert_meta_cache',
         `INSERT INTO metadata_cache (cache_key, profile, value_json, expires_at_ms, updated_at)
@@ -530,7 +531,22 @@ export class LocalInsightsStore {
          ON CONFLICT(cache_key)
          DO UPDATE SET profile = excluded.profile, value_json = excluded.value_json,
                        expires_at_ms = excluded.expires_at_ms, updated_at = excluded.updated_at`
-      ).run(key, profile || 'default', json, expiresAtMs, new Date().toISOString());
+      ).run(key, profile || 'default', json, expiresAtMs, new Date(now).toISOString());
+
+      // Cap total L2 cache rows at 500 to prevent unbounded disk bloat under automated scans
+      const countRow = this.stmt(
+        'count_meta_cache',
+        `SELECT COUNT(*) AS cnt FROM metadata_cache`
+      ).get() as { cnt?: number } | undefined;
+      if (Number(countRow?.cnt ?? 0) > 500) {
+        this.pruneExpiredCache();
+        this.stmt(
+          'evict_oldest_meta_cache',
+          `DELETE FROM metadata_cache WHERE cache_key IN (
+             SELECT cache_key FROM metadata_cache ORDER BY expires_at_ms ASC LIMIT 100
+           )`
+        ).run();
+      }
     } catch {
       // Best-effort L2 cache write; never fail a read query
     }

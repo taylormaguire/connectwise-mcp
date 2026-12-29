@@ -1,5 +1,6 @@
 import dns from 'node:dns/promises';
 import net from 'node:net';
+import { sanitizeUntrustedString } from '../api/prune.js';
 
 export interface WebhookAlertField {
   label: string;
@@ -99,29 +100,56 @@ export function detectWebhookProvider(url: URL): WebhookProvider {
   return 'generic';
 }
 
+/**
+ * Sanitizes untrusted ConnectWise strings before embedding into Slack/Teams/Discord
+ * webhook payloads: strips hidden Unicode/BiDi/ANSI escapes, prevents Slack mrkdwn
+ * `<!channel>` / `<https://...|spoof>` injection, neutralizes Discord `@everyone`/`@here`
+ * mentions, and defangs Markdown phishing links `[text](url)`.
+ */
+export function sanitizeWebhookText(provider: WebhookProvider, raw: string, maxLen = 400): string {
+  let clean = sanitizeUntrustedString(String(raw ?? ''))
+    .replace(/[\r\n]+/g, ' ')
+    .trim()
+    .slice(0, maxLen);
+
+  if (provider === 'slack') {
+    clean = clean.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  } else if (provider === 'discord') {
+    clean = clean
+      .replace(/@(everyone|here)/gi, '@\u200B$1')
+      .replace(/<([@#][!&]?\d+)>/g, '[$1]')
+      .replace(/\[([^\]]+)\]\((https?:\/\/[^)]+)\)/gi, '$1 ($2)');
+  } else if (provider === 'teams') {
+    clean = clean.replace(/\[([^\]]+)\]\((https?:\/\/[^)]+)\)/gi, '$1 ($2)');
+  }
+  return clean;
+}
+
 export function buildWebhookBody(
   provider: WebhookProvider,
   data: WebhookDigestPayload
 ): Record<string, unknown> {
+  const s = (v: string, maxLen = 400) => sanitizeWebhookText(provider, v, maxLen);
   const anomalies = data.anomalies ?? [];
   const criticalCount = anomalies.filter((a) => a.severity === 'critical').length;
   const warningCount = anomalies.filter((a) => a.severity === 'warning').length;
 
   if (provider === 'slack') {
+    const plainTitle = sanitizeUntrustedString(data.title).replace(/[\r\n]+/g, ' ').slice(0, 145);
     const blocks: Array<Record<string, unknown>> = [
       {
         type: 'header',
-        text: { type: 'plain_text', text: data.title.slice(0, 145), emoji: true },
+        text: { type: 'plain_text', text: plainTitle, emoji: true },
       },
       {
         type: 'context',
-        elements: [{ type: 'mrkdwn', text: data.subtitle }],
+        elements: [{ type: 'mrkdwn', text: s(data.subtitle, 200) }],
       },
       {
         type: 'section',
         fields: data.fields.slice(0, 10).map((f) => ({
           type: 'mrkdwn',
-          text: `*${f.label}*\n${f.value}`,
+          text: `*${s(f.label, 80)}*\n${s(f.value, 160)}`,
         })),
       },
     ];
@@ -135,24 +163,24 @@ export function buildWebhookBody(
             `*Alerts (${criticalCount} critical, ${warningCount} warning)*\n` +
             anomalies
               .slice(0, 8)
-              .map((a) => `• [${a.severity.toUpperCase()}] *${a.metric}*: ${a.message}`)
+              .map((a) => `• [${a.severity.toUpperCase()}] *${s(a.metric, 80)}*: ${s(a.message, 250)}`)
               .join('\n'),
         },
       });
     }
     if (data.footer) {
-      blocks.push({ type: 'context', elements: [{ type: 'mrkdwn', text: data.footer }] });
+      blocks.push({ type: 'context', elements: [{ type: 'mrkdwn', text: s(data.footer, 160) }] });
     }
-    return { text: `${data.title} — ${data.subtitle}`, blocks };
+    return { text: `${s(data.title, 145)} — ${s(data.subtitle, 200)}`, blocks };
   }
 
   if (provider === 'teams') {
     const body: Array<Record<string, unknown>> = [
-      { type: 'TextBlock', size: 'Large', weight: 'Bolder', text: data.title, wrap: true },
-      { type: 'TextBlock', isSubtle: true, spacing: 'None', text: data.subtitle, wrap: true },
+      { type: 'TextBlock', size: 'Large', weight: 'Bolder', text: s(data.title, 160), wrap: true },
+      { type: 'TextBlock', isSubtle: true, spacing: 'None', text: s(data.subtitle, 200), wrap: true },
       {
         type: 'FactSet',
-        facts: data.fields.slice(0, 12).map((f) => ({ title: f.label, value: f.value })),
+        facts: data.fields.slice(0, 12).map((f) => ({ title: s(f.label, 80), value: s(f.value, 160) })),
       },
     ];
     if (anomalies.length > 0) {
@@ -167,7 +195,7 @@ export function buildWebhookBody(
         body.push({
           type: 'TextBlock',
           spacing: 'Small',
-          text: `[${a.severity.toUpperCase()}] ${a.metric}: ${a.message}`,
+          text: `[${a.severity.toUpperCase()}] ${s(a.metric, 80)}: ${s(a.message, 250)}`,
           wrap: true,
         });
       }
@@ -190,15 +218,16 @@ export function buildWebhookBody(
 
   if (provider === 'discord') {
     return {
+      allowed_mentions: { parse: [] },
       embeds: [
         {
-          title: data.title,
-          description: data.subtitle,
+          title: s(data.title, 160),
+          description: s(data.subtitle, 240),
           color: criticalCount > 0 ? 0xdc2626 : warningCount > 0 ? 0xd97706 : 0x16a34a,
           fields: [
             ...data.fields.slice(0, 12).map((f) => ({
-              name: f.label,
-              value: f.value,
+              name: s(f.label, 80),
+              value: s(f.value, 160),
               inline: true,
             })),
             ...(anomalies.length > 0
@@ -207,7 +236,7 @@ export function buildWebhookBody(
                     name: `Alerts (${criticalCount} critical, ${warningCount} warning)`,
                     value: anomalies
                       .slice(0, 6)
-                      .map((a) => `**[${a.severity.toUpperCase()}]** ${a.metric}: ${a.message}`)
+                      .map((a) => `**[${a.severity.toUpperCase()}]** ${s(a.metric, 80)}: ${s(a.message, 200)}`)
                       .join('\n')
                       .slice(0, 1000),
                     inline: false,
@@ -215,7 +244,7 @@ export function buildWebhookBody(
                 ]
               : []),
           ],
-          ...(data.footer ? { footer: { text: data.footer } } : {}),
+          ...(data.footer ? { footer: { text: s(data.footer, 160) } } : {}),
         },
       ],
     };
@@ -223,11 +252,15 @@ export function buildWebhookBody(
 
   return {
     source: 'connectwise-mcp-readonly',
-    title: data.title,
-    subtitle: data.subtitle,
-    fields: data.fields,
-    anomalies,
-    footer: data.footer,
+    title: s(data.title, 160),
+    subtitle: s(data.subtitle, 200),
+    fields: data.fields.map((f) => ({ label: s(f.label, 80), value: s(f.value, 160) })),
+    anomalies: anomalies.map((a) => ({
+      severity: a.severity,
+      metric: s(a.metric, 80),
+      message: s(a.message, 250),
+    })),
+    footer: data.footer ? s(data.footer, 160) : undefined,
     sentAt: new Date().toISOString(),
   };
 }

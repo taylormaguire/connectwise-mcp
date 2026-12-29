@@ -24,6 +24,22 @@ interface RollbackDescriptor {
   patchOps: Array<{ op: 'replace'; path: string; value: unknown }>;
 }
 
+/** Strict allowlist of JSON Patch fields permitted during cw_rollback_write (guards against local SQLite tampering). */
+const ALLOWED_ROLLBACK_FIELDS_BY_ROUTE: Record<string, { scope: WriteScope; paths: ReadonlySet<string> }> = {
+  '/service/tickets/{id}': {
+    scope: 'tickets',
+    paths: new Set(['/status', '/board', '/owner', '/priority', '/type', '/subType', '/budgetHours']),
+  },
+  '/project/tickets/{id}': {
+    scope: 'tickets',
+    paths: new Set(['/status', '/owner', '/priority', '/budgetHours']),
+  },
+  '/finance/agreements/{parentId}/additions/{id}': {
+    scope: 'agreements',
+    paths: new Set(['/quantity', '/unitCost', '/unitPrice', '/description', '/billCustomer']),
+  },
+};
+
 function round2(n: number): number {
   return Number(n.toFixed(2));
 }
@@ -151,6 +167,25 @@ export function registerWriteTools(
         const rb = beforeObj?._rollback as RollbackDescriptor | undefined;
         if (!rb || !Array.isArray(rb.patchOps) || rb.patchOps.length === 0) {
           throw new Error(`Audit #${args.auditId} does not contain structured rollback patch operations.`);
+        }
+        const routeRule = ALLOWED_ROLLBACK_FIELDS_BY_ROUTE[rb.routeTemplate];
+        if (!routeRule || routeRule.scope !== rb.scope) {
+          throw new Error(
+            `Refusing rollback for Audit #${args.auditId}: unallowlisted rollback route or scope.`
+          );
+        }
+        for (const op of rb.patchOps) {
+          if (
+            !op ||
+            typeof op !== 'object' ||
+            op.op !== 'replace' ||
+            typeof op.path !== 'string' ||
+            !routeRule.paths.has(op.path)
+          ) {
+            throw new Error(
+              `Refusing rollback for Audit #${args.auditId}: unsafe or unallowlisted JSON Patch operation (${String(op?.op)} ${String(op?.path)}).`
+            );
+          }
         }
         if (!writeClient.hasScope(rb.scope)) {
           throw new Error(

@@ -243,7 +243,7 @@ describe('v4.4.0 — Cross-Platform Encrypted Vaults, Opt-In Ephemeral Mode, Ret
     const diag = parseToolText(
       await mcpClient.callTool({ name: 'cw_server_diagnostics', arguments: {} })
     );
-    expect(diag.version).toBe('4.4.2');
+    expect(diag.version).toBe('4.4.3');
     expect(diag.privacyControls.ephemeralMode).toBe(true);
     expect(diag.privacyControls.l2DiskCacheDisabled).toBe(true);
     expect(diag.localStore.dbPath).toBe(':memory:');

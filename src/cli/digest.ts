@@ -1,10 +1,12 @@
 #!/usr/bin/env node
 import { ConnectWiseReadOnlyClient } from '../api/client.js';
+import { sanitizeUntrustedString } from '../api/prune.js';
 import { ConnectWiseEntityResolver } from '../api/resolver.js';
 import { ConnectWiseCatalog } from '../catalog/index.js';
 import { loadConfig } from '../config/credentials.js';
 import {
   assertDiskExportAllowed,
+  isEphemeralMode,
   resolveExportDir,
   resolveSafeFileInDir,
   writeSecureFileSync,
@@ -67,6 +69,15 @@ function fmtDelta(n: number | undefined, isMoney = false, suffix = ''): string {
   return isMoney ? `${sign}${fmtMoney(abs)}` : `${sign}${abs}${suffix}`;
 }
 
+function safeMdInline(raw: unknown, maxLen = 160): string {
+  return sanitizeUntrustedString(String(raw ?? ''))
+    .replace(/[\r\n]+/g, ' ')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .trim()
+    .slice(0, maxLen);
+}
+
 async function main(): Promise<void> {
   const args = parseArgs(process.argv.slice(2));
   const catalog = ConnectWiseCatalog.loadDefault();
@@ -79,7 +90,12 @@ async function main(): Promise<void> {
       }),
   });
   const store = new LocalInsightsStore();
-  client.attachPersistentStore(store);
+  const disableL2 =
+    isEphemeralMode() ||
+    process.env.CONNECTWISE_DISABLE_L2_CACHE?.trim().toLowerCase() === 'true';
+  if (!disableL2) {
+    client.attachPersistentStore(store);
+  }
 
   try {
     const resolver = new ConnectWiseEntityResolver(client);
@@ -159,9 +175,10 @@ async function main(): Promise<void> {
     if (waitingTickets.length > 0) {
       lines.push(`## Clients Waiting on Us (Top ${waitingTickets.length})`);
       for (const t of waitingTickets) {
-        const comp = (t.company as { name?: string } | undefined)?.name ?? 'Unknown';
-        const owner = (t.owner as { identifier?: string } | undefined)?.identifier ?? 'Unassigned';
-        lines.push(`- **#${t.id}** [${comp}] ${t.summary} *(Owner: ${owner})*`);
+        const comp = safeMdInline((t.company as { name?: string } | undefined)?.name ?? 'Unknown', 80);
+        const owner = safeMdInline((t.owner as { identifier?: string } | undefined)?.identifier ?? 'Unassigned', 60);
+        const summary = safeMdInline(t.summary ?? '', 140);
+        lines.push(`- **#${t.id}** [${comp}] ${summary} *(Owner: ${owner})*`);
       }
       lines.push('');
     }
@@ -169,10 +186,11 @@ async function main(): Promise<void> {
     if (oldestInvoices.length > 0) {
       lines.push(`## Oldest Unpaid Invoices (Top ${oldestInvoices.length})`);
       for (const inv of oldestInvoices) {
-        const comp = (inv.company as { name?: string } | undefined)?.name ?? 'Unknown';
+        const comp = safeMdInline((inv.company as { name?: string } | undefined)?.name ?? 'Unknown', 80);
+        const invNum = safeMdInline(inv.invoiceNumber ?? inv.id, 40);
         const due = typeof inv.dueDate === 'string' ? inv.dueDate.slice(0, 10) : 'N/A';
         const bal = typeof inv.balance === 'number' ? fmtMoney(inv.balance) : '$0.00';
-        lines.push(`- **Invoice ${inv.invoiceNumber ?? inv.id}** — ${comp} · Due ${due} · Balance **${bal}**`);
+        lines.push(`- **Invoice ${invNum}** — ${comp} · Due ${due} · Balance **${bal}**`);
       }
       lines.push('');
     }
@@ -180,9 +198,9 @@ async function main(): Promise<void> {
     if (openSheets.length > 0) {
       lines.push(`## Unsubmitted / Rejected Timesheets (Recent ${openSheets.length})`);
       for (const sh of openSheets) {
-        const mem = (sh.member as { identifier?: string } | undefined)?.identifier ?? 'Unknown';
+        const mem = safeMdInline((sh.member as { identifier?: string } | undefined)?.identifier ?? 'Unknown', 60);
         const period = `${String(sh.dateStart ?? '').slice(0, 10)} → ${String(sh.dateEnd ?? '').slice(0, 10)}`;
-        lines.push(`- **${mem}** (${period}): ${sh.status} · ${sh.hours ?? 0}h`);
+        lines.push(`- **${mem}** (${period}): ${safeMdInline(sh.status, 40)} · ${sh.hours ?? 0}h`);
       }
       lines.push('');
     }

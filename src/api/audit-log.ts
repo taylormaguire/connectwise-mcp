@@ -1,6 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { expandHomeDir } from '../config/fs-safe.js';
+import { redactSecrets } from '../config/credentials.js';
+import { expandHomeDir, isEphemeralMode } from '../config/fs-safe.js';
+import { sanitizeUntrustedString } from './prune.js';
 
 export interface AuditLogRecord {
   ts: string;
@@ -16,15 +18,20 @@ export interface AuditLogRecord {
 
 /**
  * Optional local JSONL read-only query logger.
- * Enabled only when CONNECTWISE_AUDIT_LOG_PATH is set (or passed explicitly).
+ * Enabled only when CONNECTWISE_AUDIT_LOG_PATH is set (or passed explicitly)
+ * and zero-disk `--ephemeral` mode is NOT active.
  * Never logs credentials, authorization headers, or raw response bodies.
- * Uses non-blocking async writes with `O_NOFOLLOW` and owner-only `0o600` permissions.
+ * Uses `O_NOFOLLOW` and owner-only `0o600` permissions.
  */
 export class ReadOnlyAuditLogger {
   private readonly logPath?: string;
   private dirPrepared = false;
 
-  constructor(logPath?: string) {
+  constructor(logPath?: string, options?: { disabled?: boolean }) {
+    if (options?.disabled || isEphemeralMode()) {
+      this.logPath = undefined;
+      return;
+    }
     const configured = (logPath ?? process.env.CONNECTWISE_AUDIT_LOG_PATH)?.trim();
     this.logPath = configured ? path.resolve(expandHomeDir(configured)) : undefined;
   }
@@ -40,6 +47,7 @@ export class ReadOnlyAuditLogger {
       ts: new Date().toISOString(),
       method: 'GET',
       ...entry,
+      ...(entry.error ? { error: sanitizeUntrustedString(redactSecrets(entry.error)) } : {}),
     };
 
     const targetPath = this.logPath;

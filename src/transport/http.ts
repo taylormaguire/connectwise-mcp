@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import http, { type IncomingMessage, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
+import { ReadOnlyAuditLogger } from '../api/audit-log.js';
 import { ConnectWiseReadOnlyClient } from '../api/client.js';
 import { ConnectWiseWriteClient, parseWriteScopes } from '../api/write-client.js';
 import { ConnectWiseCatalog } from '../catalog/index.js';
@@ -178,6 +179,7 @@ export async function startHttpMcpServer(
     options.client ??
     new ConnectWiseReadOnlyClient({
       catalog,
+      auditLogger: ephemeral ? new ReadOnlyAuditLogger(undefined, { disabled: true }) : undefined,
       persistentStore: disableL2Cache ? undefined : sharedStore,
     });
   if (!disableL2Cache) {

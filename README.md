@@ -598,7 +598,7 @@ npm run compile-spec -- /path/to/connectwise-openapi.json   # Recompile 1,734-en
 npm run verify:readonly                                     # Verify GET-only default & zero DELETE/PUT
 npm run typecheck                                           # TypeScript check
 npm run build                                               # Build single-file UI + dist/
-npm test                                                    # Full offline mocked Vitest suite (74 tests)
+npm test                                                    # Full offline mocked Vitest suite (79 tests)
 ```
 
 - **`401` / `403` errors:** Run `connectwise-mcp doctor` to pinpoint which module needs **Inquire = All** in your ConnectWise Security Role.
@@ -608,7 +608,7 @@ npm test                                                    # Full offline mocke
 
 ### Community & Documentation Links
 
-- [CHANGELOG.md](./CHANGELOG.md) — Complete release history (`v1.2.0` – `v4.4.2`)
+- [CHANGELOG.md](./CHANGELOG.md) — Complete release history (`v1.2.0` – `v4.4.3`)
 - [SECURITY.md](./SECURITY.md) — Security architecture & private vulnerability reporting
 - [CONTRIBUTING.md](./CONTRIBUTING.md) — Contributor guidelines & CI invariants
 - [CODE_OF_CONDUCT.md](./CODE_OF_CONDUCT.md) — Community standards

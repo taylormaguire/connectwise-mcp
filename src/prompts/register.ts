@@ -1,7 +1,20 @@
 import { completable } from '@modelcontextprotocol/sdk/server/completable.js';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
+import { sanitizeUntrustedString } from '../api/prune.js';
 import type { ConnectWiseEntityResolver } from '../api/resolver.js';
+
+/**
+ * Sanitizes untrusted prompt arguments & autocomplete labels against ASCII smuggling,
+ * BiDi overrides, ANSI escapes, and multi-line quote-breakout prompt injection.
+ */
+export function sanitizePromptArg(raw: string, maxLen = 120): string {
+  return sanitizeUntrustedString(raw)
+    .replace(/[\r\n\t]+/g, ' ')
+    .replace(/["`]/g, '')
+    .trim()
+    .slice(0, maxLen);
+}
 
 function defaultLast7Days(): { from: string; to: string } {
   const now = new Date();
@@ -15,6 +28,25 @@ export function registerPrompts(
   server: McpServer,
   resolver?: ConnectWiseEntityResolver
 ): void {
+  // Automatically sanitize all incoming prompt string arguments across every registered prompt
+  const origRegisterPrompt = server.registerPrompt.bind(server);
+  const safeServer = {
+    registerPrompt: ((name: string, config: unknown, cb: (args: Record<string, unknown>, extra?: unknown) => unknown) =>
+      (origRegisterPrompt as (n: string, c: unknown, fn: unknown) => unknown)(
+        name,
+        config,
+        (args: Record<string, unknown>, extra?: unknown) => {
+          const cleaned: Record<string, unknown> = {};
+          if (args && typeof args === 'object') {
+            for (const [k, v] of Object.entries(args)) {
+              cleaned[k] = typeof v === 'string' ? sanitizePromptArg(v) : v;
+            }
+          }
+          return cb(cleaned, extra);
+        }
+      )) as McpServer['registerPrompt'],
+  };
+
   const completeMembers = async (value: string | undefined): Promise<string[]> => {
     if (!resolver) return [];
     try {
@@ -27,7 +59,8 @@ export function registerPrompts(
             m.identifier.toLowerCase().includes(q) ||
             `${m.firstName ?? ''} ${m.lastName ?? ''}`.toLowerCase().includes(q)
         )
-        .map((m) => m.identifier)
+        .map((m) => sanitizePromptArg(m.identifier, 64))
+        .filter(Boolean)
         .slice(0, 25);
     } catch {
       return [];
@@ -41,7 +74,8 @@ export function registerPrompts(
       const q = (value ?? '').trim().toLowerCase();
       return boards
         .filter((b) => !q || b.name.toLowerCase().includes(q))
-        .map((b) => b.name)
+        .map((b) => sanitizePromptArg(b.name, 80))
+        .filter(Boolean)
         .slice(0, 25);
     } catch {
       return [];
@@ -52,7 +86,7 @@ export function registerPrompts(
     if (!resolver) return [];
     try {
       const comps = await resolver.searchCompaniesForCompletion(value ?? '', 25);
-      return comps.map((c) => c.name);
+      return comps.map((c) => sanitizePromptArg(c.name, 80)).filter(Boolean);
     } catch {
       return [];
     }
@@ -69,7 +103,7 @@ export function registerPrompts(
     completable(z.string().optional().describe(desc), completeCompanies);
 
   // 1. Weekly Time & Utilization Review
-  server.registerPrompt(
+  safeServer.registerPrompt(
     'weekly-time-review',
     {
       title: 'Weekly Time & Utilization Review',
@@ -123,7 +157,7 @@ export function registerPrompts(
   );
 
   // 2. Timesheet Compliance Audit
-  server.registerPrompt(
+  safeServer.registerPrompt(
     'timesheet-compliance-audit',
     {
       title: 'Timesheet Compliance Audit',
@@ -174,7 +208,7 @@ export function registerPrompts(
   );
 
   // 3. Service Board Ticket Triage
-  server.registerPrompt(
+  safeServer.registerPrompt(
     'ticket-triage',
     {
       title: 'Service Board Ticket Triage Brief',
@@ -218,7 +252,7 @@ export function registerPrompts(
   );
 
   // 4. Client QBR Prep
-  server.registerPrompt(
+  safeServer.registerPrompt(
     'client-qbr-prep',
     {
       title: 'Client QBR / Account Review Prep',
@@ -269,7 +303,7 @@ export function registerPrompts(
   );
 
   // 5. Project Status Brief
-  server.registerPrompt(
+  safeServer.registerPrompt(
     'project-status-brief',
     {
       title: 'Project Status & Health Brief',
@@ -279,26 +313,32 @@ export function registerPrompts(
         projectId: z.string().describe('Numeric ConnectWise project ID.'),
       },
     },
-    async (args) => ({
-      messages: [
-        {
-          role: 'user',
-          content: {
-            type: 'text',
-            text:
-              `Generate a concise executive status report for ConnectWise project #${args.projectId.trim()}.\n\n` +
-              `Steps:\n` +
-              `1. Call \`cw_get_project_overview\` with projectId=${args.projectId.trim()}, includeNotes=true, includeTickets=true.\n` +
-              `2. Optionally inspect any blocked or high-priority open project tickets using \`cw_get_ticket\` (recordType="project").\n` +
-              `3. Present: Overall Status (Green/Yellow/Red assessment), Hours & Budget Burn, Phase & Milestone Progress (flagging overdue phases), Open vs. Closed Ticket Breakdown by owner, Recent Project Notes, and Risks/Next Steps.`,
+    async (args) => {
+      const pid = String(args.projectId ?? '').trim();
+      if (!/^\d+$/.test(pid)) {
+        throw new Error(`Invalid projectId "${pid}". Must be a positive integer.`);
+      }
+      return {
+        messages: [
+          {
+            role: 'user',
+            content: {
+              type: 'text',
+              text:
+                `Generate a concise executive status report for ConnectWise project #${pid}.\n\n` +
+                `Steps:\n` +
+                `1. Call \`cw_get_project_overview\` with projectId=${pid}, includeNotes=true, includeTickets=true.\n` +
+                `2. Optionally inspect any blocked or high-priority open project tickets using \`cw_get_ticket\` (recordType="project").\n` +
+                `3. Present: Overall Status (Green/Yellow/Red assessment), Hours & Budget Burn, Phase & Milestone Progress (flagging overdue phases), Open vs. Closed Ticket Breakdown by owner, Recent Project Notes, and Risks/Next Steps.`,
+            },
           },
-        },
-      ],
-    })
+        ],
+      };
+    }
   );
 
   // 6. Morning Dispatch Brief
-  server.registerPrompt(
+  safeServer.registerPrompt(
     'morning-dispatch-brief',
     {
       title: 'Morning Dispatch & Service Manager Brief',
@@ -342,7 +382,7 @@ export function registerPrompts(
   );
 
   // 7. Month-End Billing Prep
-  server.registerPrompt(
+  safeServer.registerPrompt(
     'month-end-billing-prep',
     {
       title: 'Month-End Billing & Time Hygiene Prep',
@@ -381,7 +421,7 @@ export function registerPrompts(
   );
 
   // 8. Renewal & Account Risk Review
-  server.registerPrompt(
+  safeServer.registerPrompt(
     'renewal-review',
     {
       title: 'Renewal Radar & Client Risk Review',
@@ -414,7 +454,7 @@ export function registerPrompts(
   );
 
   // 9. Service Desk Noise Reduction Audit
-  server.registerPrompt(
+  safeServer.registerPrompt(
     'service-noise-audit',
     {
       title: 'Service Desk Noise-Reduction & Pareto Audit',
@@ -460,7 +500,7 @@ export function registerPrompts(
   );
 
   // 10. Technician Daily Standup
-  server.registerPrompt(
+  safeServer.registerPrompt(
     'daily-standup',
     {
       title: 'Technician Daily Standup Brief',
@@ -496,7 +536,7 @@ export function registerPrompts(
   );
 
   // 11. Accounts Receivable (AR) Collections Review
-  server.registerPrompt(
+  safeServer.registerPrompt(
     'ar-collections-review',
     {
       title: 'Accounts Receivable (AR) Aging & Collections Review',
@@ -530,7 +570,7 @@ export function registerPrompts(
   );
 
   // 12. Sales Pipeline & Forecast Review
-  server.registerPrompt(
+  safeServer.registerPrompt(
     'sales-pipeline-review',
     {
       title: 'Sales Pipeline & Weighted Forecast Review',
@@ -564,7 +604,7 @@ export function registerPrompts(
   );
 
   // 13. Pax8 ↔ ConnectWise License & Billing Reconciliation
-  server.registerPrompt(
+  safeServer.registerPrompt(
     'pax8-billing-reconciliation',
     {
       title: 'Pax8 ↔ ConnectWise License & Billing Reconciliation',
@@ -608,7 +648,7 @@ export function registerPrompts(
   );
 
   // 14. Client-Safe Printable QBR Executive Pack
-  server.registerPrompt(
+  safeServer.registerPrompt(
     'qbr-executive-pack',
     {
       title: 'Generate Client-Safe Printable QBR Pack',
@@ -649,7 +689,7 @@ export function registerPrompts(
   );
 
   // 15. Executive Operations Digest & Trend Pulse
-  server.registerPrompt(
+  safeServer.registerPrompt(
     'executive-digest',
     {
       title: 'Executive Operations Digest & KPI Snapshot',
@@ -690,7 +730,7 @@ export function registerPrompts(
   );
 
   // 16. Portfolio Agreement Profitability & EHR Review
-  server.registerPrompt(
+  safeServer.registerPrompt(
     'portfolio-profitability-review',
     {
       title: 'Portfolio Agreement Profitability & EHR Matrix Review',
@@ -730,7 +770,7 @@ export function registerPrompts(
   );
 
   // 17. Service Desk & Technician Performance Scorecard
-  server.registerPrompt(
+  safeServer.registerPrompt(
     'service-scorecard-review',
     {
       title: 'Service Desk & Technician Scorecard Review',
@@ -767,7 +807,7 @@ export function registerPrompts(
   );
 
   // 18. Billing Leakage & Revenue Recovery Sweep
-  server.registerPrompt(
+  safeServer.registerPrompt(
     'billing-leakage-sweep',
     {
       title: 'Monthly Billing Leakage & Revenue Recovery Sweep',
@@ -806,7 +846,7 @@ export function registerPrompts(
   );
 
   // 19. Project Portfolio Health & Burn Review
-  server.registerPrompt(
+  safeServer.registerPrompt(
     'project-portfolio-review',
     {
       title: 'Project Portfolio Health, Burn & Fixed-Fee Margin Review',
@@ -842,7 +882,7 @@ export function registerPrompts(
   );
 
   // 20. Weekly Anomaly, Reopen & FCR Triage
-  server.registerPrompt(
+  safeServer.registerPrompt(
     'weekly-anomaly-triage',
     {
       title: 'Weekly KPI Anomaly, Ticket Reopen & FCR Triage',
@@ -875,7 +915,7 @@ export function registerPrompts(
   );
 
   // 21. Internal Monthly Leadership Board Pack
-  server.registerPrompt(
+  safeServer.registerPrompt(
     'monthly-board-pack',
     {
       title: 'Generate Internal Monthly Leadership Board Pack (HTML/PDF)',

@@ -2,7 +2,7 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import type { ConnectWiseReadOnlyClient } from '../api/client.js';
 import { cwDateRange, cwEquals, joinConditions, normalizeIsoDateOnly } from '../api/conditions.js';
-import { pruneResponseData } from '../api/prune.js';
+import { pruneResponseData, sanitizeUntrustedString } from '../api/prune.js';
 import type { ConnectWiseEntityResolver } from '../api/resolver.js';
 import {
   isEphemeralMode,
@@ -32,7 +32,7 @@ function avg(vals: number[]): number | undefined {
 }
 
 function escHtml(v: unknown): string {
-  return String(v ?? '')
+  return sanitizeUntrustedString(String(v ?? ''))
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')

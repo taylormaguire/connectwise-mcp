@@ -137,6 +137,8 @@ function readProfileIndex(): string[] {
   try {
     const indexPath = runtime.profileIndexPath();
     if (!fs.existsSync(indexPath)) return [];
+    const st = fs.lstatSync(indexPath);
+    if (st.isSymbolicLink() || !st.isFile() || st.size > 65_536) return [];
     const parsed = JSON.parse(fs.readFileSync(indexPath, 'utf8'));
     return Array.isArray(parsed)
       ? parsed
@@ -379,6 +381,12 @@ export function readFromKeychain(profile = 'default'): KeychainStoredPayload | n
   if (backend === 'windows-dpapi') {
     const filePath = windowsVaultFilePath(account);
     if (!fs.existsSync(filePath)) return null;
+    const st = fs.lstatSync(filePath);
+    if (st.isSymbolicLink() || !st.isFile() || st.size > 65_536) {
+      throw new Error(
+        `Refusing unsafe Windows DPAPI vault file for profile "${account}" (must be a regular non-symlink file <= 64 KiB).`
+      );
+    }
     const encrypted = fs.readFileSync(filePath, 'utf8').trim();
     if (!encrypted) return null;
     let raw: string;
@@ -529,6 +537,10 @@ export function deleteFromKeychain(profile = 'default'): boolean {
   if (backend === 'windows-dpapi') {
     const filePath = windowsVaultFilePath(account);
     if (!fs.existsSync(filePath)) return false;
+    const st = fs.lstatSync(filePath);
+    if (st.isSymbolicLink() || !st.isFile()) {
+      throw new Error(`Refusing to delete symlink or non-file vault path for profile "${account}".`);
+    }
     fs.unlinkSync(filePath);
     updateProfileIndex(account, 'remove');
     return true;

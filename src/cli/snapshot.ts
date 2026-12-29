@@ -3,6 +3,7 @@ import { ConnectWiseReadOnlyClient } from '../api/client.js';
 import { ConnectWiseEntityResolver } from '../api/resolver.js';
 import { ConnectWiseCatalog } from '../catalog/index.js';
 import { loadConfig } from '../config/credentials.js';
+import { isEphemeralMode } from '../config/fs-safe.js';
 import { LocalInsightsStore } from '../storage/snapshots.js';
 import { captureKpiSnapshot, evaluateKpiAnomalies } from '../tools/insights.js';
 import { sendDigestWebhook } from './webhook.js';
@@ -52,7 +53,12 @@ async function main(): Promise<void> {
       }),
   });
   const store = new LocalInsightsStore();
-  client.attachPersistentStore(store);
+  const disableL2 =
+    isEphemeralMode() ||
+    process.env.CONNECTWISE_DISABLE_L2_CACHE?.trim().toLowerCase() === 'true';
+  if (!disableL2) {
+    client.attachPersistentStore(store);
+  }
 
   try {
     const resolver = new ConnectWiseEntityResolver(client);

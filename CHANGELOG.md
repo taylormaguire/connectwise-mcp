@@ -2,6 +2,14 @@
 
 All notable changes to the ConnectWise PSA MCP Server (`connectwise-mcp`) are documented in this file.
 
+## [4.4.3] — 2026-12-29
+
+### Security
+- **Webhook Mention & Phishing-Link Sanitization (`webhook.ts`, `digest.ts`):** Added `sanitizeWebhookText()` escaping Slack `mrkdwn` (`&`, `<`, `>` to neutralize `<!channel>`/`<!here>`/`<https://...|spoof>`), setting Discord `allowed_mentions: { parse: [] }` while defanging `@everyone`/`@here`/Markdown links, defanging Teams Markdown links, and sanitizing all interpolated PSA fields in terminal/Markdown digests.
+- **MCP Prompt & Resource Injection Hardening (`prompts/register.ts`, `resources/register.ts`):** Wrapped all 21 MCP prompts and autocomplete callbacks with `sanitizePromptArg()` (stripping hidden Unicode Tags, BiDi overrides, ANSI escapes, newlines, quotes, and backticks), enforced strict numeric validation on `projectId`, sanitized `connectwise://boards`/`members/active`/`reports` resources, and enforced `lstatSync` regular non-symlink + 5 MiB size limit on `CONNECTWISE_APP_HTML`.
+- **SQLite Rollback Patch Allowlist (`cw_rollback_write`):** Validated stored `_rollback` descriptors against `ALLOWED_ROLLBACK_FIELDS_BY_ROUTE` so tampered local audit entries cannot inject `op="remove"` or unallowlisted JSON Patch paths (e.g. `/company`).
+- **Cloud IMDS SSRF & Local Storage Hardening:** Blocked cloud metadata/link-local hosts (`169.254.0.0/16`, `metadata.google.internal`, `fe80::`, `fd00:ec2::254`) in `normalizeBaseUrl()`; disabled `ReadOnlyAuditLogger` automatically in `--ephemeral` zero-disk mode (and redacted/sanitized logged error strings); respected `CONNECTWISE_DISABLE_L2_CACHE` in `digest`/`snapshot` CLIs; capped SQLite L2 `metadata_cache` at 500 entries; stripped BiDi/Unicode Tags in QBR & Board Pack `escHtml()` + added `object-src 'none'` to Board Pack CSP; enforced `lstatSync` non-symlink + 64 KiB cap checks on Windows DPAPI vault files & `profiles.json`; added `--lock-profile`, `--internal-notes-only`, and `--write-min-delay-ms` to `install-client`; and locked webhook & Unicode sanitizer invariants into `npm run verify:readonly`.
+
 ## [4.4.2] — 2026-12-29
 
 ### Security

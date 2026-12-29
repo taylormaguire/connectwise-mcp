@@ -8,7 +8,7 @@ import {
   joinConditions,
   normalizeIsoDateOnly,
 } from '../api/conditions.js';
-import { pruneResponseData } from '../api/prune.js';
+import { pruneResponseData, sanitizeUntrustedString } from '../api/prune.js';
 import type { ConnectWiseEntityResolver } from '../api/resolver.js';
 import {
   isEphemeralMode,
@@ -62,7 +62,7 @@ function refIdentifier(obj: unknown, fallback = 'Unassigned'): string {
 }
 
 function escHtml(raw: unknown): string {
-  return String(raw ?? '')
+  return sanitizeUntrustedString(String(raw ?? ''))
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
@@ -184,7 +184,7 @@ export function renderExecutiveBoardPackHtml(d: ExecutiveBoardPackData): string 
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none';" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'; object-src 'none';" />
 <title>${escHtml(d.mspName)} — Internal Executive Board Pack (${escHtml(d.period.dateFrom)} to ${escHtml(d.period.dateTo)})</title>
 <style>
   :root { --bg:#f8fafc; --card:#ffffff; --fg:#0f172a; --muted:#475569; --border:#e2e8f0; --accent:#1d4ed8; --green:#15803d; --amber:#b45309; --red:#b91c1c; }

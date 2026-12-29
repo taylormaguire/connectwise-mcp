@@ -4,11 +4,13 @@ import { fileURLToPath } from 'node:url';
 import { ResourceTemplate, type McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { ConnectWiseReadOnlyClient } from '../api/client.js';
 import { cwEquals, joinConditions } from '../api/conditions.js';
-import { pruneResponseData } from '../api/prune.js';
+import { pruneResponseData, sanitizeUntrustedString } from '../api/prune.js';
 import type { ConnectWiseEntityResolver } from '../api/resolver.js';
 import { DASHBOARD_APP_URI } from '../tools/helpers.js';
 
 let cachedDashboardHtml: string | undefined;
+
+const MAX_DASHBOARD_HTML_BYTES = 5 * 1024 * 1024; // 5 MiB cap for CONNECTWISE_APP_HTML override
 
 function loadDashboardHtml(): string {
   const override = process.env.CONNECTWISE_APP_HTML?.trim();
@@ -18,6 +20,13 @@ function loadDashboardHtml(): string {
       throw new Error('CONNECTWISE_APP_HTML must point to an .html or .htm file.');
     }
     if (fs.existsSync(override)) {
+      const st = fs.lstatSync(override);
+      if (st.isSymbolicLink() || !st.isFile()) {
+        throw new Error('CONNECTWISE_APP_HTML must be a regular non-symlink file.');
+      }
+      if (st.size > MAX_DASHBOARD_HTML_BYTES) {
+        throw new Error(`CONNECTWISE_APP_HTML exceeds ${MAX_DASHBOARD_HTML_BYTES} byte limit.`);
+      }
       return fs.readFileSync(override, 'utf8');
     }
   }
@@ -137,7 +146,7 @@ export function registerResources(
       mimeType: 'application/json',
     },
     async () => {
-      const boards = await resolver.getActiveBoards();
+      const boards = pruneResponseData(await resolver.getActiveBoards());
       return {
         contents: [
           {
@@ -168,7 +177,7 @@ export function registerResources(
       mimeType: 'application/json',
     },
     async () => {
-      const members = await resolver.getActiveMembers();
+      const members = pruneResponseData(await resolver.getActiveMembers());
       return {
         contents: [
           {
@@ -198,7 +207,7 @@ export function registerResources(
             uri: 'connectwise://reports',
             mimeType: 'application/json',
             text: JSON.stringify(
-              { count: reports.length, reports: reports.map((r) => r.name) },
+              { count: reports.length, reports: reports.map((r) => sanitizeUntrustedString(r.name)) },
               null,
               2
             ),
@@ -474,7 +483,7 @@ export function registerResources(
             const members = await resolver.getActiveMembers();
             const lower = value.trim().toLowerCase();
             return members
-              .map((m) => m.identifier)
+              .map((m) => sanitizeUntrustedString(m.identifier))
               .filter((ident) => ident.toLowerCase().startsWith(lower))
               .slice(0, 25);
           } catch {

@@ -15,7 +15,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { missingSqliteHint } from './config/node-version.js';
 
-const PACKAGE_VERSION = '4.4.2';
+const PACKAGE_VERSION = '4.4.3';
 
 const CLI_SUBCOMMANDS: Record<string, { script: string; prependArgs?: string[] }> = {
   'setup-credentials': { script: 'credentials.js', prependArgs: ['setup'] },

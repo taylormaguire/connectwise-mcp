@@ -63,6 +63,20 @@ export function normalizeBaseUrl(rawUrl: string): string {
   const hostNorm = parsed.hostname.replace(/^\[|\]$/g, '').toLowerCase();
   const isLocalhost = hostNorm === 'localhost' || hostNorm === '127.0.0.1' || hostNorm === '::1';
 
+  // Block cloud instance metadata / link-local IMDS targets (AWS/GCP/Azure) to prevent SSRF
+  const isCloudMetadataTarget =
+    hostNorm === 'metadata.google.internal' ||
+    hostNorm === 'metadata.goog' ||
+    hostNorm === 'fd00:ec2::254' ||
+    hostNorm.startsWith('169.254.') ||
+    hostNorm.startsWith('fe80:') ||
+    hostNorm.startsWith('::ffff:169.254.');
+  if (isCloudMetadataTarget) {
+    throw new Error(
+      `Refusing ConnectWise base URL targeting cloud metadata / link-local host "${hostNorm}".`
+    );
+  }
+
   if (parsed.protocol !== 'https:' && !isLocalhost) {
     throw new Error(
       `Refusing insecure ConnectWise URL "${rawUrl}". HTTPS is required for non-localhost endpoints.`
