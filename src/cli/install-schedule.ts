@@ -45,6 +45,7 @@ export interface LaunchdJobSpec {
   logDir: string;
 }
 
+const LAUNCHCTL_BIN = '/bin/launchctl';
 const VALID_JOBS = new Set<ScheduleJobName>(['snapshot', 'digest-morning', 'digest-weekly']);
 
 function escXml(raw: string): string {
@@ -260,7 +261,7 @@ function main(): void {
       return;
     }
     try {
-      execFileSync('launchctl', ['unload', plistPath], { stdio: 'ignore' });
+      execFileSync(LAUNCHCTL_BIN, ['unload', plistPath], { stdio: 'ignore' });
     } catch {
       // Ignore if not currently loaded
     }
@@ -288,11 +289,11 @@ function main(): void {
   fs.mkdirSync(spec.logDir, { recursive: true, mode: 0o700 });
   writeSecureFileSync(plistPath, xml);
   try {
-    execFileSync('launchctl', ['unload', plistPath], { stdio: 'ignore' });
+    execFileSync(LAUNCHCTL_BIN, ['unload', plistPath], { stdio: 'ignore' });
   } catch {
     // Not previously loaded
   }
-  execFileSync('launchctl', ['load', '-w', plistPath], { stdio: 'inherit' });
+  execFileSync(LAUNCHCTL_BIN, ['load', '-w', plistPath], { stdio: 'inherit' });
   console.log(`Installed & loaded LaunchAgent ${spec.label} -> ${plistPath}`);
   console.log(`Logs: ${spec.logDir}/${spec.label}.{out,err}.log`);
 }

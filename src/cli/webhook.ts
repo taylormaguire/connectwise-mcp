@@ -1,6 +1,7 @@
 import dns from 'node:dns/promises';
 import net from 'node:net';
 import { sanitizeUntrustedString } from '../api/prune.js';
+import { isPrivateOrReservedIp } from '../config/net-safe.js';
 
 export interface WebhookAlertField {
   label: string;
@@ -23,30 +24,10 @@ export interface WebhookDigestPayload {
 
 export type WebhookProvider = 'slack' | 'teams' | 'discord' | 'generic';
 
-const PRIVATE_HOST_NAMES = new Set(['localhost', 'localhost.localdomain', 'metadata.google.internal']);
+const PRIVATE_HOST_NAMES = new Set(['localhost', 'localhost.localdomain', 'metadata.google.internal', 'metadata.goog']);
 
 function isPrivateIp(host: string): boolean {
-  const clean = host.replace(/^\[|\]$/g, '').toLowerCase();
-  const ver = net.isIP(clean);
-  if (ver === 4) {
-    const parts = clean.split('.').map((p) => Number.parseInt(p, 10));
-    const [a, b] = parts;
-    if (a === 10 || a === 127 || a === 0) return true;
-    if (a === 169 && b === 254) return true;
-    if (a === 192 && b === 168) return true;
-    if (a === 172 && b !== undefined && b >= 16 && b <= 31) return true;
-    if (a === 100 && b !== undefined && b >= 64 && b <= 127) return true;
-    return false;
-  }
-  if (ver === 6) {
-    if (clean === '::1' || clean === '::') return true;
-    if (clean.startsWith('fc') || clean.startsWith('fd') || clean.startsWith('fe80')) return true;
-    if (clean.startsWith('::ffff:')) {
-      return isPrivateIp(clean.slice('::ffff:'.length));
-    }
-    return false;
-  }
-  return false;
+  return isPrivateOrReservedIp(host);
 }
 
 /**
@@ -328,13 +309,26 @@ export async function sendDigestWebhook(
   await assertPublicDnsHost(url.hostname, options?.lookupImpl);
 
   const fetchFn = options?.fetchImpl ?? fetch;
-  const res = await fetchFn(url.toString(), {
-    method: 'POST',
-    redirect: 'manual',
-    headers: { 'Content-Type': 'application/json', 'User-Agent': 'connectwise-mcp-digest/4.0' },
-    body: JSON.stringify(payload),
-    signal: AbortSignal.timeout(10_000),
-  });
+  let res: Response;
+  try {
+    res = await fetchFn(url.toString(), {
+      method: 'POST',
+      redirect: 'manual',
+      headers: { 'Content-Type': 'application/json', 'User-Agent': 'connectwise-mcp-digest/4.0' },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(10_000),
+    });
+  } catch (err) {
+    const rawMsg = err instanceof Error ? err.message : String(err);
+    const redactedMsg = rawMsg
+      .split(rawUrl.trim())
+      .join(`${url.origin}/[REDACTED]`)
+      .split(url.toString())
+      .join(`${url.origin}/[REDACTED]`)
+      .split(`${url.pathname}${url.search}`)
+      .join('/[REDACTED]');
+    throw new Error(`Webhook delivery failed (${provider}): ${redactedMsg}`);
+  }
   await res.body?.cancel().catch(() => {});
   if (!res.ok) {
     throw new Error(`Webhook delivery failed with HTTP ${res.status} (${provider}).`);

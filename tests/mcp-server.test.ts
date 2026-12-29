@@ -61,6 +61,7 @@ describe('ConnectWise Read-Only MCP Server (end-to-end protocol)', () => {
       'cw_executive_board_pack',
       'cw_capture_snapshot',
       'cw_manage_reconciliation_mappings',
+      'cw_switch_profile',
     ]);
 
     for (const tool of tools) {

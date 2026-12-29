@@ -27,8 +27,8 @@ export function cwString(value: string): string {
   if (!cleaned.includes("'")) {
     return `'${cleaned}'`;
   }
-  // Fallback when both quote types appear: strip double quotes to avoid syntax injection
-  return `"${cleaned.replace(/"/g, '')}"`;
+  // Fallback when both quote types appear: strip double quotes AND any newly exposed trailing backslashes
+  return `"${cleaned.replace(/"/g, '').replace(/\\+$/g, '')}"`;
 }
 
 /**

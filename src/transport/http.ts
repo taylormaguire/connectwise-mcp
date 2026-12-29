@@ -30,6 +30,7 @@ export interface HttpServerOptions {
   internalNotesOnly?: boolean;
   writeMinDelayMs?: number;
   maxWritesPerMinute?: number;
+  maxWritesPerSession?: number;
   writeClient?: ConnectWiseWriteClient;
   /** Per-IP authenticated request rate limit on /mcp per 60s (default 120; 0 disables). */
   maxRequestsPerMinute?: number;
@@ -194,6 +195,7 @@ export async function startHttpMcpServer(
         internalNotesOnly: options.internalNotesOnly,
         minConfirmDelayMs: options.writeMinDelayMs,
         maxWritesPerMinute: options.maxWritesPerMinute,
+        maxWritesPerSession: options.maxWritesPerSession,
         defaultApiVersion: catalog.apiVersion,
         store: sharedStore,
       }))

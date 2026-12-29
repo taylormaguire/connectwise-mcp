@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { ResourceTemplate, type McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { ConnectWiseReadOnlyClient } from '../api/client.js';
 import { cwEquals, joinConditions } from '../api/conditions.js';
+import { attachPromptGuardIfSuspicious } from '../api/prompt-guard.js';
 import { pruneResponseData, sanitizeUntrustedString } from '../api/prune.js';
 import type { ConnectWiseEntityResolver } from '../api/resolver.js';
 import { DASHBOARD_APP_URI } from '../tools/helpers.js';
@@ -329,11 +330,13 @@ export function registerResources(
             uri: uri.href,
             mimeType: 'application/json',
             text: JSON.stringify(
-              pruneResponseData({
-                ticket: ticket.data,
-                notes: 'data' in notes ? notes.data : notes,
-                tasks: 'data' in tasks ? tasks.data : tasks,
-              }),
+              attachPromptGuardIfSuspicious(
+                pruneResponseData({
+                  ticket: ticket.data,
+                  notes: 'data' in notes ? notes.data : notes,
+                  tasks: 'data' in tasks ? tasks.data : tasks,
+                })
+              ),
               null,
               2
             ),
@@ -399,13 +402,15 @@ export function registerResources(
             uri: uri.href,
             mimeType: 'application/json',
             text: JSON.stringify(
-              pruneResponseData({
-                company: company.data,
-                activeAgreements: 'data' in agreements ? agreements.data : agreements,
-                openServiceTicketsCount:
-                  'count' in openTicketsCount ? openTicketsCount.count : openTicketsCount,
-                contacts: 'data' in contacts ? contacts.data : contacts,
-              }),
+              attachPromptGuardIfSuspicious(
+                pruneResponseData({
+                  company: company.data,
+                  activeAgreements: 'data' in agreements ? agreements.data : agreements,
+                  openServiceTicketsCount:
+                    'count' in openTicketsCount ? openTicketsCount.count : openTicketsCount,
+                  contacts: 'data' in contacts ? contacts.data : contacts,
+                })
+              ),
               null,
               2
             ),
@@ -458,12 +463,14 @@ export function registerResources(
             uri: uri.href,
             mimeType: 'application/json',
             text: JSON.stringify(
-              pruneResponseData({
-                project: project.data,
-                phases: 'data' in phases ? phases.data : phases,
-                teamMembers: 'data' in teamMembers ? teamMembers.data : teamMembers,
-                notes: 'data' in notes ? notes.data : notes,
-              }),
+              attachPromptGuardIfSuspicious(
+                pruneResponseData({
+                  project: project.data,
+                  phases: 'data' in phases ? phases.data : phases,
+                  teamMembers: 'data' in teamMembers ? teamMembers.data : teamMembers,
+                  notes: 'data' in notes ? notes.data : notes,
+                })
+              ),
               null,
               2
             ),

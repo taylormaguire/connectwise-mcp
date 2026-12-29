@@ -100,11 +100,19 @@ if (!webhookSrc.includes('sanitizeWebhookText') || !webhookSrc.includes('allowed
   violations.push('src/cli/webhook.ts — missing webhook mention/link sanitization guardrail.');
 }
 
-// 3b. Verify Unicode/ASCII-smuggling sanitizer remains wired into prune.ts & helpers.ts
+// 3b. Verify Unicode/ASCII-smuggling sanitizer, ArtPrompt/prompt-injection guard & IPv6-mapped SSRF guard remain wired
 const pruneSrc = fs.readFileSync(path.join(srcDir, 'api', 'prune.ts'), 'utf8');
 const helpersSrc = fs.readFileSync(path.join(srcDir, 'tools', 'helpers.ts'), 'utf8');
+const promptGuardSrc = fs.readFileSync(path.join(srcDir, 'api', 'prompt-guard.ts'), 'utf8');
+const netSafeSrc = fs.readFileSync(path.join(srcDir, 'config', 'net-safe.ts'), 'utf8');
 if (!pruneSrc.includes('stripHiddenUnicode') || !helpersSrc.includes('sanitizeUntrustedString')) {
   violations.push('src/api/prune.ts or src/tools/helpers.ts — missing invisible Unicode smuggling sanitizer.');
+}
+if (!promptGuardSrc.includes('hasAsciiArtSmugglingBanner') || !helpersSrc.includes('attachPromptGuardIfSuspicious')) {
+  violations.push('src/api/prompt-guard.ts or src/tools/helpers.ts — missing active ArtPrompt / prompt-injection detector.');
+}
+if (!netSafeSrc.includes('parseIpv6Groups') || !webhookSrc.includes('isPrivateOrReservedIp')) {
+  violations.push('src/config/net-safe.ts or src/cli/webhook.ts — missing IPv6-mapped SSRF classifier.');
 }
 
 // 4. Verify compiled catalog remains strictly GET-only

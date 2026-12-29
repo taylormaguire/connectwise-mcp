@@ -15,7 +15,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { missingSqliteHint } from './config/node-version.js';
 
-const PACKAGE_VERSION = '4.4.3';
+const PACKAGE_VERSION = '4.4.4';
 
 const CLI_SUBCOMMANDS: Record<string, { script: string; prependArgs?: string[] }> = {
   'setup-credentials': { script: 'credentials.js', prependArgs: ['setup'] },
@@ -42,7 +42,7 @@ Server Options:
   --http                    Run Streamable HTTP transport instead of stdio
   --host <addr>             HTTP bind host (default: 127.0.0.1)
   --port <num>              HTTP listen port (default: 3333)
-  --token <secret>          HTTP Bearer token (auto-generated if omitted)
+  --token <secret>          HTTP Bearer token (prefer CONNECTWISE_HTTP_TOKEN env var over CLI arg)
   --no-auth                 Disable HTTP Bearer auth (read-only mode only)
   --enable-writes           Opt-in controlled write mode (OFF by default; POST/PATCH only)
   --write-scopes <list>     notes,time,tickets,agreements,schedule,expenses (default: notes,time)
@@ -50,6 +50,7 @@ Server Options:
   --internal-notes-only     Block client-visible ticket/time notes & emails even in write mode
   --write-min-delay-ms <ms> Minimum human-review delay between dryRun and confirm (0..60000)
   --max-writes-per-minute N Sliding-window ceiling on executed writes per 60s (default: 12)
+  --max-writes-per-session N Cumulative ceiling on executed writes per session (default: 100)
   --lock-profile            Disable in-session cw_switch_profile tenant switching
   --http-max-rpm <N>        Per-IP authenticated request rate limit in HTTP mode (default: 120)
   --ephemeral               Opt-in zero-disk mode (:memory: SQLite, no L2 cache, no disk exports)
@@ -84,7 +85,7 @@ function maybeRunSubcommand(argv: string[]): boolean {
     return true;
   }
 
-  const sub = CLI_SUBCOMMANDS[first];
+  const sub = Object.hasOwn(CLI_SUBCOMMANDS, first) ? CLI_SUBCOMMANDS[first] : undefined;
   if (!sub) return false;
 
   const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -122,6 +123,7 @@ interface CliFlags {
   internalNotesOnly: boolean;
   writeMinDelayMs?: number;
   maxWritesPerMinute?: number;
+  maxWritesPerSession?: number;
   lockProfile: boolean;
   httpMaxRpm?: number;
   ephemeral: boolean;
@@ -168,6 +170,10 @@ function parseCliFlags(argv: string[]): CliFlags {
       flags.maxWritesPerMinute = Number.parseInt(argv[++i]!, 10);
     } else if (arg.startsWith('--max-writes-per-minute=')) {
       flags.maxWritesPerMinute = Number.parseInt(arg.slice('--max-writes-per-minute='.length), 10);
+    } else if (arg === '--max-writes-per-session' && argv[i + 1]) {
+      flags.maxWritesPerSession = Number.parseInt(argv[++i]!, 10);
+    } else if (arg.startsWith('--max-writes-per-session=')) {
+      flags.maxWritesPerSession = Number.parseInt(arg.slice('--max-writes-per-session='.length), 10);
     } else if (arg === '--http-max-rpm' && argv[i + 1]) {
       flags.httpMaxRpm = Number.parseInt(argv[++i]!, 10);
     } else if (arg.startsWith('--http-max-rpm=')) {
@@ -218,6 +224,11 @@ async function main(): Promise<void> {
   }
 
   if (flags.http) {
+    if (flags.token) {
+      console.error(
+        '[connectwise-mcp] Security tip: passing --token on the command line may expose it in local process listings (`ps`). Prefer setting CONNECTWISE_HTTP_TOKEN via environment variable.'
+      );
+    }
     const { startHttpMcpServer } = await import('./transport/http.js');
     const running = await startHttpMcpServer({
       host: flags.host,
@@ -232,6 +243,9 @@ async function main(): Promise<void> {
       writeMinDelayMs: Number.isFinite(flags.writeMinDelayMs) ? flags.writeMinDelayMs : undefined,
       maxWritesPerMinute: Number.isFinite(flags.maxWritesPerMinute)
         ? flags.maxWritesPerMinute
+        : undefined,
+      maxWritesPerSession: Number.isFinite(flags.maxWritesPerSession)
+        ? flags.maxWritesPerSession
         : undefined,
       maxRequestsPerMinute: Number.isFinite(flags.httpMaxRpm) ? flags.httpMaxRpm : undefined,
       ephemeral: flags.ephemeral || undefined,
@@ -261,6 +275,9 @@ async function main(): Promise<void> {
     writeMinDelayMs: Number.isFinite(flags.writeMinDelayMs) ? flags.writeMinDelayMs : undefined,
     maxWritesPerMinute: Number.isFinite(flags.maxWritesPerMinute)
       ? flags.maxWritesPerMinute
+      : undefined,
+    maxWritesPerSession: Number.isFinite(flags.maxWritesPerSession)
+      ? flags.maxWritesPerSession
       : undefined,
     ephemeral: flags.ephemeral || undefined,
     retentionDays: Number.isFinite(flags.retentionDays) ? flags.retentionDays : undefined,

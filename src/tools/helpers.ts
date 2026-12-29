@@ -1,4 +1,5 @@
 import type { CallToolResult, ToolAnnotations } from '@modelcontextprotocol/sdk/types.js';
+import { attachPromptGuardIfSuspicious } from '../api/prompt-guard.js';
 import { sanitizeUntrustedString } from '../api/prune.js';
 import { redactSecrets } from '../config/credentials.js';
 
@@ -72,15 +73,21 @@ const MAX_STRUCTURED_CHARS = 900_000; // Keep safely under 1 MiB trajectory cap
 
 export interface ToolResultOptions {
   includeStructuredContent?: boolean;
+  /** Skip active prompt-injection scan (used only for trusted local metadata/schema tools). */
+  skipPromptInjectionScan?: boolean;
 }
 
 export function jsonToolResult(
   payload: unknown,
   options: ToolResultOptions = {}
 ): CallToolResult {
+  const guardedPayload = options.skipPromptInjectionScan
+    ? payload
+    : attachPromptGuardIfSuspicious(payload);
+
   // Compact JSON saves ~35-50% wire bytes & LLM context tokens vs pretty-printed JSON.
   // Final backstop strips any invisible Unicode Tag smuggling / BiDi overrides even if a tool skipped pruneResponseData.
-  const fullJson = sanitizeUntrustedString(JSON.stringify(payload));
+  const fullJson = sanitizeUntrustedString(JSON.stringify(guardedPayload));
   let text = fullJson;
   if (text.length > MAX_RESPONSE_CHARS) {
     const truncated = text.slice(0, MAX_RESPONSE_CHARS);
@@ -96,12 +103,12 @@ export function jsonToolResult(
 
   if (
     options.includeStructuredContent &&
-    payload !== null &&
-    typeof payload === 'object' &&
-    !Array.isArray(payload) &&
+    guardedPayload !== null &&
+    typeof guardedPayload === 'object' &&
+    !Array.isArray(guardedPayload) &&
     fullJson.length <= MAX_STRUCTURED_CHARS
   ) {
-    result.structuredContent = payload as Record<string, unknown>;
+    result.structuredContent = guardedPayload as Record<string, unknown>;
   }
 
   return result;

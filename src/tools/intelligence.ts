@@ -1,6 +1,6 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
-import type { ConnectWiseReadOnlyClient } from '../api/client.js';
+import { isSensitiveDocumentFilename, type ConnectWiseReadOnlyClient } from '../api/client.js';
 import {
   cwDate,
   cwDateRange,
@@ -1016,6 +1016,16 @@ export function registerIntelligenceTools(
             }
 
             const fileName = typeof doc.fileName === 'string' ? doc.fileName : undefined;
+            const title = typeof doc.title === 'string' ? doc.title : undefined;
+            if (isSensitiveDocumentFilename(fileName) || isSensitiveDocumentFilename(title)) {
+              return {
+                document: doc,
+                textPreview: {
+                  skipped: true,
+                  reason: `File "${fileName ?? title ?? 'unknown'}" matches a sensitive credential/key filename pattern and is blocked from text preview.`,
+                },
+              };
+            }
             const ext = fileExtension(fileName);
             const isImage = doc.imageFlag === true;
             if (isImage || !ext || !TEXT_EXTENSIONS.has(ext)) {

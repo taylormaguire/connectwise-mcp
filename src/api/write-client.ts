@@ -2,6 +2,42 @@ import crypto from 'node:crypto';
 import { loadConfig, redactSecrets, type ConnectWiseConfig } from '../config/credentials.js';
 import type { LocalInsightsStore } from '../storage/snapshots.js';
 import { TokenBucketPacer } from './client.js';
+import { pruneResponseData } from './prune.js';
+
+/**
+ * Rejects outbound write payloads containing invisible ASCII-smuggling Unicode Tags,
+ * Variation Selectors Supplement (emoji steganography), BiDi Trojan-Source overrides,
+ * or ANSI escape sequences so ConnectWise PSA cannot be used as an AI-worm carrier.
+ */
+const OUTBOUND_SMUGGLING_RE =
+  /[\u{E0000}-\u{E007F}\u{E0100}-\u{E01EF}\u202A-\u202E\u2066-\u2069\x1B]/u;
+
+const MAX_PAYLOAD_DEPTH = 32;
+
+function assertNoOutboundSmuggling(value: unknown, fieldPath = 'payload', depth = 0): void {
+  if (depth > MAX_PAYLOAD_DEPTH) {
+    throw new Error(`Refusing outbound write: ${fieldPath} exceeds maximum nesting depth (${MAX_PAYLOAD_DEPTH}).`);
+  }
+  if (typeof value === 'string') {
+    if (OUTBOUND_SMUGGLING_RE.test(value)) {
+      throw new Error(
+        `Refusing outbound write: ${fieldPath} contains hidden Unicode Tag smuggling, Variation Selector steganography, BiDi override, or ANSI escape sequences.`
+      );
+    }
+    return;
+  }
+  if (Array.isArray(value)) {
+    for (let i = 0; i < value.length; i += 1) {
+      assertNoOutboundSmuggling(value[i], `${fieldPath}[${i}]`, depth + 1);
+    }
+    return;
+  }
+  if (value && typeof value === 'object') {
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      assertNoOutboundSmuggling(v, `${fieldPath}.${k}`, depth + 1);
+    }
+  }
+}
 
 export type WriteScope = 'notes' | 'time' | 'tickets' | 'agreements' | 'schedule' | 'expenses';
 export type AllowedWriteMethod = 'POST' | 'PATCH';
@@ -137,6 +173,8 @@ export interface WriteClientOptions {
   maxRpm?: number;
   /** Hard sliding-window ceiling on executed writes per 60 seconds (default 12 live; 0 disables). */
   maxWritesPerMinute?: number;
+  /** Cumulative ceiling on executed writes per server session (default 100 live; 0 disables). */
+  maxWritesPerSession?: number;
   /** Opt-in human-review cooldown (ms) required between dryRun=true and confirmToken execution (default 0). */
   minConfirmDelayMs?: number;
   /** Opt-in hard lock blocking client-visible notes & email notifications even when write mode is enabled. */
@@ -194,6 +232,7 @@ const MAX_PENDING_PLANS = 100;
 const DEFAULT_PLAN_TTL_MS = 5 * 60_000; // 5 minutes
 const MAX_RESPONSE_BYTES = 2 * 1024 * 1024; // 2 MiB
 const DEFAULT_MAX_WRITES_PER_MINUTE = 12;
+const DEFAULT_MAX_WRITES_PER_SESSION = 100;
 const MAX_CONFIRM_DELAY_MS = 60_000;
 const MAX_PREMATURE_CONFIRM_ATTEMPTS = 3;
 
@@ -222,19 +261,22 @@ async function readBoundedWriteResponse(response: Response, maxBytes: number): P
 }
 
 function canonicalJsonHash(value: unknown): string {
-  const normalize = (v: unknown): unknown => {
-    if (Array.isArray(v)) return v.map(normalize);
+  const normalize = (v: unknown, depth: number): unknown => {
+    if (depth > MAX_PAYLOAD_DEPTH) {
+      throw new Error(`Write payload exceeds maximum nesting depth (${MAX_PAYLOAD_DEPTH}).`);
+    }
+    if (Array.isArray(v)) return v.map((item) => normalize(item, depth + 1));
     if (v && typeof v === 'object') {
       const sorted: Record<string, unknown> = {};
       for (const k of Object.keys(v as Record<string, unknown>).sort()) {
         const val = (v as Record<string, unknown>)[k];
-        if (val !== undefined) sorted[k] = normalize(val);
+        if (val !== undefined) sorted[k] = normalize(val, depth + 1);
       }
       return sorted;
     }
     return v;
   };
-  return crypto.createHash('sha256').update(JSON.stringify(normalize(value))).digest('hex');
+  return crypto.createHash('sha256').update(JSON.stringify(normalize(value, 0))).digest('hex');
 }
 
 function resolveRoutePath(
@@ -291,6 +333,7 @@ export class ConnectWiseWriteClient {
   readonly writeProfile?: string;
   readonly internalNotesOnly: boolean;
   readonly maxWritesPerMinute: number;
+  readonly maxWritesPerSession: number;
   readonly minConfirmDelayMs: number;
   private readonly allowedHosts?: Set<string>;
   private readonly configLoader: (profile?: string) => ConnectWiseConfig;
@@ -302,6 +345,7 @@ export class ConnectWiseWriteClient {
   private readonly pendingPlans = new Map<string, PendingWritePlan>();
   private readonly pendingBatchPlans = new Map<string, PendingBatchWritePlan>();
   private readonly recentWriteTimestamps: number[] = [];
+  private executedWritesInSession = 0;
 
   constructor(options: WriteClientOptions) {
     if (options.scopes.size === 0) {
@@ -325,6 +369,18 @@ export class ConnectWiseWriteClient {
           : options.fetchImpl
             ? 0
             : DEFAULT_MAX_WRITES_PER_MINUTE;
+
+    const envMaxSession = process.env.CONNECTWISE_MAX_WRITES_PER_SESSION
+      ? Number.parseInt(process.env.CONNECTWISE_MAX_WRITES_PER_SESSION, 10)
+      : NaN;
+    this.maxWritesPerSession =
+      options.maxWritesPerSession !== undefined
+        ? Math.max(0, Math.floor(options.maxWritesPerSession))
+        : Number.isFinite(envMaxSession) && envMaxSession >= 0
+          ? Math.floor(envMaxSession)
+          : options.fetchImpl
+            ? 0
+            : DEFAULT_MAX_WRITES_PER_SESSION;
 
     const envMinDelay = process.env.CONNECTWISE_WRITE_MIN_DELAY_MS
       ? Number.parseInt(process.env.CONNECTWISE_WRITE_MIN_DELAY_MS, 10)
@@ -378,6 +434,15 @@ export class ConnectWiseWriteClient {
   }
 
   private assertWriteRateBudget(requestedCount = 1): void {
+    if (
+      this.maxWritesPerSession > 0 &&
+      this.executedWritesInSession + requestedCount > this.maxWritesPerSession
+    ) {
+      throw new Error(
+        `Session write ceiling reached (${this.executedWritesInSession}/${this.maxWritesPerSession} executed writes in this session). ` +
+          'Restart the server or raise CONNECTWISE_MAX_WRITES_PER_SESSION after auditing recent changes.'
+      );
+    }
     if (this.maxWritesPerMinute <= 0) return;
     const cutoff = Date.now() - 60_000;
     while (this.recentWriteTimestamps.length > 0 && this.recentWriteTimestamps[0]! < cutoff) {
@@ -398,6 +463,8 @@ export class ConnectWiseWriteClient {
     allowedHosts: string[] | null;
     internalNotesOnly: boolean;
     maxWritesPerMinute: number;
+    maxWritesPerSession: number;
+    executedWritesInSession: number;
     minConfirmDelayMs: number;
     pendingPlansCount: number;
   } {
@@ -409,6 +476,8 @@ export class ConnectWiseWriteClient {
       allowedHosts: this.allowedHosts ? [...this.allowedHosts] : null,
       internalNotesOnly: this.internalNotesOnly,
       maxWritesPerMinute: this.maxWritesPerMinute,
+      maxWritesPerSession: this.maxWritesPerSession,
+      executedWritesInSession: this.executedWritesInSession,
       minConfirmDelayMs: this.minConfirmDelayMs,
       pendingPlansCount: this.pendingPlans.size + this.pendingBatchPlans.size,
     };
@@ -465,6 +534,7 @@ export class ConnectWiseWriteClient {
     activeProfile?: string;
   }): PendingWritePlan {
     const rule = this.assertAllowedRoute(input.method, input.routeTemplate);
+    assertNoOutboundSmuggling(input.payload, `${input.tool}.payload`);
     const resolvedPath = resolveRoutePath(input.routeTemplate, input.pathParams);
     const config = this.getWriteConfig(input.activeProfile);
     assertSafeTargetUrl(`${config.baseUrl}${resolvedPath}`, config, this.allowedHosts);
@@ -558,6 +628,7 @@ export class ConnectWiseWriteClient {
     data: T;
   }> {
     const rule = this.assertAllowedRoute(input.method, input.routeTemplate);
+    assertNoOutboundSmuggling(input.payload, `${input.tool}.payload`);
     const resolvedPath = resolveRoutePath(input.routeTemplate, input.pathParams);
     const config = this.getWriteConfig(input.activeProfile);
     const url = `${config.baseUrl}${resolvedPath}`;
@@ -645,6 +716,7 @@ export class ConnectWiseWriteClient {
     ).toString('base64');
 
     await this.pacer.acquire();
+    this.executedWritesInSession += 1;
     if (this.maxWritesPerMinute > 0) {
       this.recentWriteTimestamps.push(Date.now());
     }
@@ -731,9 +803,9 @@ export class ConnectWiseWriteClient {
 
     let parsedData: T;
     try {
-      parsedData = (rawBody.trim() ? JSON.parse(rawBody) : {}) as T;
+      parsedData = pruneResponseData((rawBody.trim() ? JSON.parse(rawBody) : {}) as T);
     } catch {
-      parsedData = { raw: rawBody.slice(0, 1000) } as T;
+      parsedData = pruneResponseData({ raw: rawBody.slice(0, 1000) }) as T;
     }
 
     const savedAudit = this.store?.recordWriteAudit({
@@ -787,6 +859,7 @@ export class ConnectWiseWriteClient {
         throw new Error(`Batch item "${op.key}" requires scope "${rule.scope}" (expected "${input.scope}").`);
       }
       const resolvedPath = resolveRoutePath(op.routeTemplate, op.pathParams);
+      assertNoOutboundSmuggling(op.payload, `${input.tool}.${op.key}`);
       assertSafeTargetUrl(`${config.baseUrl}${resolvedPath}`, config, this.allowedHosts);
       return { ...op, resolvedPath };
     });

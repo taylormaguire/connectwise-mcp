@@ -4,7 +4,7 @@ import { z } from 'zod';
 import type { ConnectWiseReadOnlyClient } from '../api/client.js';
 import type { ConnectWiseWriteClient } from '../api/write-client.js';
 import { cwDateRange, cwEquals, joinConditions } from '../api/conditions.js';
-import { pruneResponseData } from '../api/prune.js';
+import { pruneResponseData, sanitizeUntrustedString } from '../api/prune.js';
 import type { ConnectWiseEntityResolver } from '../api/resolver.js';
 import type { ConnectWiseCatalog } from '../catalog/index.js';
 import {
@@ -69,11 +69,13 @@ export function flattenRecordForExport(record: Record<string, unknown>): Record<
 
 export function serializeRowsToCsv(rows: Array<Record<string, string>>, columns: string[]): string {
   const escapeCell = (raw: string): string => {
-    // Guard against spreadsheet formula injection (=, +, -, @, tab, CR, LF, including leading whitespace)
+    // Strip invisible Unicode smuggling/soft-hyphens first so they cannot hide a leading formula trigger
+    const clean = sanitizeUntrustedString(raw);
+    // Guard against spreadsheet formula & DDE injection (=, +, -, @, |, tab, CR, LF)
     // while preserving genuine finite negative numbers like "-5.25"
-    const isStrictNegativeNumber = /^-\d+(?:\.\d+)?$/.test(raw);
+    const isStrictNegativeNumber = /^-\d+(?:\.\d+)?$/.test(clean);
     const safe =
-      !isStrictNegativeNumber && /^[\s\t\r\n]*[=+\-@\t\r\n]/.test(raw) ? `'${raw}` : raw;
+      !isStrictNegativeNumber && /^[\s\t\r\n]*[=+\-@|\t\r\n]/.test(clean) ? `'${clean}` : clean;
     if (/[",\r\n]/.test(safe)) {
       return `"${safe.replace(/"/g, '""')}"`;
     }
@@ -94,9 +96,9 @@ export function serializeRowsToMarkdown(
   columns: string[],
   title: string
 ): string {
-  const safeTitle = title.replace(/[\r\n]+/g, ' ').replace(/[<>]/g, '').trim();
+  const safeTitle = sanitizeUntrustedString(title).replace(/[\r\n]+/g, ' ').replace(/[<>]/g, '').trim();
   const esc = (v: string) =>
-    v
+    sanitizeUntrustedString(v)
       .replace(/\|/g, '\\|')
       .replace(/</g, '&lt;')
       .replace(/>/g, '&gt;')
@@ -246,7 +248,8 @@ export function registerUtilityTools(
           truncated = res.pagination.truncated;
         }
 
-        const flatRows = rawRows.map((r) => flattenRecordForExport(r));
+        const safeRows = pruneResponseData(rawRows);
+        const flatRows = safeRows.map((r) => flattenRecordForExport(r));
         const colSet = new Set<string>();
         for (const r of flatRows) {
           for (const k of Object.keys(r)) colSet.add(k);
@@ -303,7 +306,7 @@ export function registerUtilityTools(
         const totalCacheLookups = before.hits + before.misses;
         return {
           server: 'connectwise-psa-readonly',
-          version: '4.4.3',
+          version: '4.4.4',
           mode: metaInfo.writeClient ? 'controlled-write-opt-in' : 'strictly-read-only',
           writeMode: metaInfo.writeClient
             ? metaInfo.writeClient.getStatus()

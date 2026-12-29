@@ -64,7 +64,7 @@ interface SearchIndexEntry {
 /**
  * Security denylist for ConnectWise GET endpoints that either trigger outbound
  * side effects (testConnection / testCredentials / workflow test / mail fetch)
- * or expose high-sensitivity credential/SSO/webhook/payment-processor secrets.
+ * or expose high-sensitivity credential/password/SSO/encryption-key/webhook/payment secrets.
  */
 const BLOCKED_ENDPOINT_PATTERNS: RegExp[] = [
   /\/testConnection(?:\/|$)/i,
@@ -77,6 +77,20 @@ const BLOCKED_ENDPOINT_PATTERNS: RegExp[] = [
   /^\/system\/callbacks(?:\/|$)/i,
   /^\/system\/emailTokens(?:\/|$)/i,
   /^\/company\/portalConfigurations\/invoiceSetup\/paymentProcessors(?:\/|$)/i,
+  // Additional credential, password, encryption-key, and API-account endpoints (Audit Pass #4)
+  /^\/company\/managedDevicesIntegrations(?:\/|$)/i,
+  /^\/company\/managementItSolutions(?:\/|$)/i,
+  /^\/company\/portalConfigurations\/[^/]+\/invoiceSetups(?:\/|$)/i,
+  /^\/service\/ticketSyncs(?:\/|$)/i,
+  /^\/system\/ePayConfigurations(?:\/|$)/i,
+  /^\/system\/imaps(?:\/|$)/i,
+  /^\/system\/integratorlogins(?:\/|$)/i,
+  /^\/system\/ldapConfigurations(?:\/|$)/i,
+  /^\/system\/managementNetworkSecurities(?:\/|$)/i,
+  /^\/system\/members\/[^/]+\/managedDeviceAccounts(?:\/|$)/i,
+  /^\/system\/mycompany\/reportingServices(?:\/|$)/i,
+  /^\/system\/onPremiseSearchSetting(?:\/|$)/i,
+  /^\/system\/apiMembers(?:\/|$)/i,
 ];
 
 const FORBIDDEN_ENCODED_RE = /%(?:2e|2f|5c|3f|23|00)/i;
@@ -100,6 +114,10 @@ export class ConnectWiseCatalog {
     this.byPath = new Map();
     for (const ep of catalog.endpoints) {
       this.byPath.set(ep.path, ep);
+      const norm = normalizeTemplatePath(ep.path);
+      if (!this.byPath.has(norm)) {
+        this.byPath.set(norm, ep);
+      }
     }
   }
 
@@ -168,9 +186,10 @@ export class ConnectWiseCatalog {
       throw new Error('Endpoint path is required.');
     }
 
-    // Reject full URLs, query strings in path, fragments, control chars, or traversal sequences (raw & percent-encoded)
+    // Reject full URLs, query strings in path, fragments, double slashes, control chars, or traversal sequences
     if (
       /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(inputPath) ||
+      inputPath.includes('//') ||
       inputPath.includes('?') ||
       inputPath.includes('#') ||
       inputPath.includes('\\') ||
@@ -184,6 +203,12 @@ export class ConnectWiseCatalog {
     }
 
     const normalized = normalizeTemplatePath(inputPath);
+
+    if (isBlockedSensitiveEndpoint(normalized)) {
+      throw new Error(
+        `Endpoint "${normalized}" is blocked by read-only security policy (side-effecting test endpoint or sensitive credential/SSO setup).`
+      );
+    }
 
     // 1) Exact template match (preferred: e.g. "/service/tickets/{parentId}/notes")
     const exact = this.byPath.get(normalized);

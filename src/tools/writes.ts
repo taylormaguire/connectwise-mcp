@@ -681,6 +681,11 @@ export function registerWriteTools(
       },
       async (args) =>
         runSafeTool(async () => {
+          if (writeClient.internalNotesOnly && args.initialDescription?.trim()) {
+            throw new Error(
+              'Client-visible initialDescription is blocked because --internal-notes-only (CONNECTWISE_INTERNAL_NOTES_ONLY=true) is enabled. Use initialInternalAnalysis instead.'
+            );
+          }
           const company = await resolver.resolveCompany({
             companyId: args.companyId,
             companyName: args.companyName,
@@ -866,9 +871,17 @@ export function registerWriteTools(
               expectedLastUpdated,
               activeProfile: activeProfile(),
             });
+            const isClosingStatus =
+              typeof args.statusName === 'string' &&
+              /\b(?:clos|cancel|complet|resolv)/i.test(args.statusName.trim());
             return pruneResponseData({
               mode: 'dry_run_preview',
               confirmRequired: true,
+              ...(isClosingStatus
+                ? {
+                    highImpactWarning: `Ticket status change to "${args.statusName?.trim()}" may close/resolve this ticket and trigger ConnectWise customer workflows. Verify before confirming.`,
+                  }
+                : {}),
               confirmToken: plan.token,
               expiresAt: plan.expiresAt,
               target: {
@@ -1002,9 +1015,17 @@ export function registerWriteTools(
               expectedLastUpdated,
               activeProfile: activeProfile(),
             });
+            const isClosingProjStatus =
+              typeof args.statusName === 'string' &&
+              /\b(?:clos|cancel|complet|resolv)/i.test(args.statusName.trim());
             return pruneResponseData({
               mode: 'dry_run_preview',
               confirmRequired: true,
+              ...(isClosingProjStatus
+                ? {
+                    highImpactWarning: `Project ticket status change to "${args.statusName?.trim()}" may close/complete this task. Verify before confirming.`,
+                  }
+                : {}),
               confirmToken: plan.token,
               expiresAt: plan.expiresAt,
               target: {
@@ -1187,9 +1208,20 @@ export function registerWriteTools(
                 expectedLastUpdated,
                 activeProfile: activeProfile(),
               });
+              const highImpactReasons: string[] = [];
+              if (args.quantity === 0) highImpactReasons.push('sets billed quantity to 0');
+              if (args.unitPrice === 0) highImpactReasons.push('sets unitPrice to $0');
+              if (monthlyRevenueDelta <= -250) {
+                highImpactReasons.push(`reduces recurring revenue by $${Math.abs(monthlyRevenueDelta).toFixed(2)}/mo`);
+              }
               return pruneResponseData({
                 mode: 'dry_run_preview',
                 confirmRequired: true,
+                ...(highImpactReasons.length > 0
+                  ? {
+                      highImpactWarning: `HIGH BILLING IMPACT: This change ${highImpactReasons.join('; ')}. Double-check agreement & seat counts with the user before confirming.`,
+                    }
+                  : {}),
                 confirmToken: plan.token,
                 expiresAt: plan.expiresAt,
                 target: {
@@ -1526,9 +1558,15 @@ export function registerWriteTools(
               operations,
               activeProfile: activeProfile(),
             });
+            const batchHighImpact = totalMonthlyRevDelta <= -250;
             return pruneResponseData({
               mode: 'dry_run_preview',
               confirmRequired: true,
+              ...(batchHighImpact
+                ? {
+                    highImpactWarning: `HIGH BILLING IMPACT: Batch reduces recurring revenue by $${Math.abs(round2(totalMonthlyRevDelta)).toFixed(2)}/mo across ${operations.length} item(s). Verify before confirming.`,
+                  }
+                : {}),
               confirmToken: plan.token,
               expiresAt: plan.expiresAt,
               profile: plan.profile,

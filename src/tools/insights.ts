@@ -758,7 +758,8 @@ export function registerInsightsTools(
           .optional()
           .describe('Target Keychain profile name (e.g. "default", "sandbox", "production"). Required for action="switch".'),
       },
-      annotations: READ_ONLY_API_ANNOTATIONS,
+      // Switching active tenant credentials mutates session state — never mark readOnlyHint=true
+      annotations: LOCAL_WRITE_ANNOTATIONS,
     },
     async (args) =>
       runSafeTool(async () => {

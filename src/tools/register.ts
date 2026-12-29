@@ -73,6 +73,10 @@ export interface CreateServerOptions {
    */
   maxWritesPerMinute?: number;
   /**
+   * Hard cumulative ceiling on executed writes per server session (default 100 live).
+   */
+  maxWritesPerSession?: number;
+  /**
    * Optional pre-constructed ConnectWiseWriteClient (used by tests & shared HTTP mode).
    */
   writeClient?: ConnectWiseWriteClient;
@@ -192,6 +196,7 @@ export function createConnectWiseMcpServer(options: CreateServerOptions = {}): {
         internalNotesOnly: options.internalNotesOnly,
         minConfirmDelayMs: options.writeMinDelayMs,
         maxWritesPerMinute: options.maxWritesPerMinute,
+        maxWritesPerSession: options.maxWritesPerSession,
         defaultApiVersion: catalog.apiVersion,
         store,
       });
@@ -207,7 +212,7 @@ export function createConnectWiseMcpServer(options: CreateServerOptions = {}): {
   const server = new McpServer(
     {
       name: 'connectwise-psa-readonly',
-      version: '4.4.3',
+      version: '4.4.4',
     },
     {
       instructions:

@@ -2,6 +2,18 @@
 
 All notable changes to the ConnectWise PSA MCP Server (`connectwise-mcp`) are documented in this file.
 
+## [4.4.4] — 2026-12-29
+
+### Security
+- **Active ArtPrompt & Indirect Prompt-Injection Detector (`prompt-guard.ts`):** Non-destructively scans external ConnectWise responses across MCP tools and `connectwise://ticket/{id}` / `company/{id}` / `project/{id}` resources for visible instruction overrides, LLM role-delimiter spoofing, MCP write-tool coercion, and multi-line **ArtPrompt ASCII-art** banners, automatically attaching a `_securityWarning` boundary directive without altering legitimate IT data.
+- **23 Sensitive Credential GET Families Denylisted + Field-Level Redaction:** Added 13 newly identified password/encryption-key/API-member ConnectWise GET families (`ePayConfigurations`, `managementItSolutions`, `managedDevicesIntegrations`, `imaps`, `integratorlogins`, `ldapConfigurations`, `managementNetworkSecurities`, `ticketSyncs`, `reportingServices`, `onPremiseSearchSetting`, `apiMembers`, portal `invoiceSetups`, `managedDeviceAccounts`) to `BLOCKED_ENDPOINT_PATTERNS` (checked upfront with double-slash rejection), and added automatic credential-field redaction in `pruneResponseData()` (covering `cw_export_data` too).
+- **IPv4-Mapped IPv6 Hex SSRF Fix (`net-safe.ts`):** Added an exact 8-group IPv6/IPv4 classifier closing Node URL hex-normalization SSRF bypasses (`[::ffff:7f00:1]`, `[::ffff:a9fe:a9fe]`, NAT64 `64:ff9b::`, 6to4 `2002::`, full `fe80::/10`, multicast, and AWS IPv6 IMDS `fd00:ec2::254`) across webhooks, async DNS checks, and `CONNECTWISE_BASE_URL`, plus webhook secret-URL redaction on network errors.
+- **Emoji Steganography, Outbound AI-Worm Guard & DLP Hardening:** Extended invisible Unicode stripping to Variation Selectors Supplement (`U+E0100–U+E01EF`), soft hyphens (`U+00AD`), line/paragraph separators, and Hangul invisible fillers; blocked outbound write payloads carrying invisible smuggling (`assertNoOutboundSmuggling`); closed `cw_get` `text/*` download DLP bypass and RFC 5987 percent-encoded filename smuggling (`prod%2Eenv%2Etxt`); blocked `cw_create_ticket.initialDescription` under `--internal-notes-only`; added LibreOffice `|` DDE + soft-hyphen pre-stripping to CSV exports; fixed `cwString()` trailing-backslash quote breakout; and added recursion depth caps (`MAX_PRUNE_DEPTH = 40`, `MAX_PAYLOAD_DEPTH = 32`), 8,192-char query caps, bounded PEM redaction regexes, and absolute `/bin/launchctl`.
+- **ARTEX Autonomous-Loop & Annotation Hardening:** Changed `cw_switch_profile` annotation to `readOnlyHint: false` so MCP clients require approval before pivoting tenants; added cumulative per-session write ceiling (`--max-writes-per-session` / `CONNECTWISE_MAX_WRITES_PER_SESSION`, default `100`); added `highImpactWarning` dry-run alerts on ticket closures and major billing drops (`>= $250/mo` or zeroing qty/price); guarded `CLI_SUBCOMMANDS` with `Object.hasOwn`; added `--token` CLI `ps` warning; and locked `prompt-guard.ts` + `net-safe.ts` invariants into `npm run verify:readonly`.
+
+### Documentation
+- Added dedicated **Important Guidance for Users & AI Agents** section to `README.md` (recommended hardened launch profiles, `_securityWarning` / `highImpactWarning` handling, client-safe QBR vs. confidential Board Pack guidance, and agent operational boundaries) and synced `plugin/rules/AGENTS.md`.
+
 ## [4.4.3] — 2026-12-29
 
 ### Security

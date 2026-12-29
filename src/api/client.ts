@@ -486,10 +486,19 @@ export class ConnectWiseReadOnlyClient {
       throw new Error(formattedErr);
     }
 
-    // Handle binary/non-JSON responses safely instead of dumping binary noise into LLM context
+    // Handle binary/non-JSON responses safely instead of dumping binary noise or unredacted secrets into LLM context
     if (endpoint.isBinary || (!contentType.toLowerCase().includes('json') && contentType !== '')) {
+      const dispFilename = extractDispositionFilename(response.headers.get('content-disposition'));
+
       if (contentType.toLowerCase().startsWith('text/')) {
-        const textBody = await safeReadText(response, 64_000);
+        if (isSensitiveDocumentFilename(dispFilename)) {
+          await response.body?.cancel().catch(() => {});
+          throw new Error(
+            `Refusing text preview for sensitive credential/key filename "${dispFilename ?? 'unknown'}".`
+          );
+        }
+        const rawTextBody = await safeReadText(response, 64_000);
+        const safeTextBody = stripHiddenUnicode(redactInlineSecrets(rawTextBody)).text;
         this.auditLogger.record({
           endpoint: endpoint.path,
           resolvedPath,
@@ -499,19 +508,17 @@ export class ConnectWiseReadOnlyClient {
         return {
           endpoint: endpoint.path,
           resolvedPath,
-          data: textBody as T,
+          data: safeTextBody as T,
         };
       }
 
       const contentLengthHeader = response.headers.get('content-length');
-      const contentDisposition = response.headers.get('content-disposition') ?? '';
-      const filenameMatch = /filename\*?=(?:UTF-8''|"?)([^";]+)/i.exec(contentDisposition);
       await response.body?.cancel().catch(() => {});
 
       const meta = {
         contentType: contentType || endpoint.contentType || 'application/octet-stream',
         contentLength: contentLengthHeader ? Number.parseInt(contentLengthHeader, 10) : undefined,
-        filename: filenameMatch?.[1]?.trim(),
+        filename: dispFilename,
         note: 'This endpoint returns binary content; raw bytes are omitted from MCP output.',
       };
 
@@ -938,6 +945,13 @@ export class ConnectWiseReadOnlyClient {
     }
 
     const contentType = response.headers.get('content-type') ?? 'application/octet-stream';
+    const dispFilename = extractDispositionFilename(response.headers.get('content-disposition'));
+    if (isSensitiveDocumentFilename(dispFilename)) {
+      await response.body?.cancel().catch(() => {});
+      throw new Error(
+        `Document #${documentId} ("${dispFilename}") matches a sensitive key/credential filename pattern and is blocked from text preview.`
+      );
+    }
     const contentLengthHeader = response.headers.get('content-length');
     const declaredLength = contentLengthHeader ? Number.parseInt(contentLengthHeader, 10) : NaN;
 
@@ -984,16 +998,24 @@ export class ConnectWiseReadOnlyClient {
   ): URLSearchParams {
     const params = new URLSearchParams();
 
+    const MAX_QUERY_PARAM_CHARS = 8192;
+    const setBoundedParam = (name: string, raw: string | undefined): void => {
+      const trimmed = raw?.trim();
+      if (!trimmed) return;
+      if (trimmed.length > MAX_QUERY_PARAM_CHARS) {
+        throw new Error(
+          `Query parameter "${name}" exceeds maximum length (${MAX_QUERY_PARAM_CHARS} characters). Narrow your filter.`
+        );
+      }
+      params.set(name, trimmed);
+    };
+
     if (endpoint.hasStandardQueryParams) {
-      if (options.conditions?.trim()) params.set('conditions', options.conditions.trim());
-      if (options.childConditions?.trim()) {
-        params.set('childConditions', options.childConditions.trim());
-      }
-      if (options.customFieldConditions?.trim()) {
-        params.set('customFieldConditions', options.customFieldConditions.trim());
-      }
-      if (options.orderBy?.trim()) params.set('orderBy', options.orderBy.trim());
-      if (options.fields?.trim()) params.set('fields', options.fields.trim());
+      setBoundedParam('conditions', options.conditions);
+      setBoundedParam('childConditions', options.childConditions);
+      setBoundedParam('customFieldConditions', options.customFieldConditions);
+      setBoundedParam('orderBy', options.orderBy);
+      setBoundedParam('fields', options.fields);
       if (options.page !== undefined) {
         const page = Math.max(1, Math.floor(options.page));
         params.set('page', String(page));
@@ -1250,10 +1272,53 @@ async function safeReadText(response: Response, maxChars: number): Promise<strin
   }
 }
 
+const SENSITIVE_FILENAME_PATTERNS: readonly RegExp[] = [
+  /\.env(?:\.[^/]+)?$/i,
+  /\.(?:pem|key|p12|pfx|jks|kdbx|ppk|ovpn|der|crt\.key)$/i,
+  /(?:^|\/)(?:id_rsa|id_dsa|id_ecdsa|id_ed25519|authorized_keys|known_hosts|\.?netrc|\.?npmrc|\.?pypirc|shadow|passwd)(?:\.[^/]+)?$/i,
+  /(?:^|[/._-])(?:secrets?|credentials?|passwords?|keychain|vault|private[_-]?key)(?:\.[^/]+)?$/i,
+];
+
+function safeDecodeUriComponent(raw: string): string {
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return raw;
+  }
+}
+
+export function extractDispositionFilename(header: string | null): string | undefined {
+  if (!header) return undefined;
+  // Prefer RFC 5987 filename*=UTF-8''... over plain filename="..."
+  const starMatch = /filename\*\s*=\s*(?:UTF-8''|utf-8'')?([^;\r\n]+)/i.exec(header);
+  if (starMatch?.[1]) {
+    const cleaned = starMatch[1].trim().replace(/^["']|["']$/g, '');
+    return safeDecodeUriComponent(cleaned);
+  }
+  const plainMatch = /filename\s*=\s*"?([^";\r\n]+)"?/i.exec(header);
+  if (plainMatch?.[1]) {
+    return safeDecodeUriComponent(plainMatch[1].trim());
+  }
+  return undefined;
+}
+
+/**
+ * Returns true if a document filename looks like a credential, private key, or `.env` file
+ * that should never be previewed into LLM context. Decodes percent-encoding first to block
+ * RFC 5987 smuggling like `prod%2Eenv%2Etxt`.
+ */
+export function isSensitiveDocumentFilename(fileName: string | undefined): boolean {
+  if (!fileName) return false;
+  const decoded = safeDecodeUriComponent(fileName);
+  const base = decoded.replace(/\\/g, '/').split('/').pop()?.trim() ?? '';
+  if (!base) return false;
+  return SENSITIVE_FILENAME_PATTERNS.some((re) => re.test(base));
+}
+
 export function redactInlineSecrets(text: string): string {
   return text
     .replace(
-      /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g,
+      /-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY-----[\s\S]{0,16384}?-----END [A-Z0-9 ]{0,40}PRIVATE KEY-----/g,
       '[REDACTED PRIVATE KEY]'
     )
     .replace(/(Authorization:\s*(?:Bearer|Basic)\s+)[^\s\r\n"']+/gi, '$1[REDACTED]')
