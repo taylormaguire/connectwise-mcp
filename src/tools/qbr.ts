@@ -156,7 +156,7 @@ function renderClientSafeQbrHtml(payload: {
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:;" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'; object-src 'none';" />
   <title>Quarterly Business Review — ${escHtml(payload.company.name)}</title>
   <style>
     * { box-sizing: border-box; }

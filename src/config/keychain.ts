@@ -5,8 +5,12 @@ import path from 'node:path';
 import { writeSecureFileSync } from './fs-safe.js';
 
 const SECURITY_BIN = '/usr/bin/security';
-const POWERSHELL_BIN = 'powershell.exe';
 const SECRET_TOOL_BIN = 'secret-tool';
+
+function resolveWindowsPowerShellBin(): string {
+  const sysRoot = process.env.SystemRoot?.trim() || 'C:\\Windows';
+  return path.win32.join(sysRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+}
 
 export const KEYCHAIN_SERVICE = 'connectwise-mcp';
 const PROFILE_INDEX_PATH = path.join(os.homedir(), '.connectwise-mcp', 'profiles.json');
@@ -198,7 +202,12 @@ function decodeStoredPayload(rawBase64: string, account: string, vaultLabel: str
 // --- Windows DPAPI helpers (CurrentUser scope, stdin-only, zero native C++ deps) ---
 
 function windowsVaultFilePath(account: string): string {
-  return path.join(runtime.windowsVaultDir(), `${account}.dpapi`);
+  const dir = path.resolve(runtime.windowsVaultDir());
+  const full = path.resolve(dir, `${account}.dpapi`);
+  if (!full.startsWith(`${dir}${path.sep}`)) {
+    throw new Error('Refusing vault path outside Windows DPAPI vault directory.');
+  }
+  return full;
 }
 
 function protectWithWindowsDpapi(plainBase64: string): string {
@@ -212,7 +221,7 @@ function protectWithWindowsDpapi(plainBase64: string): string {
 
   return runtime
     .execFile(
-      POWERSHELL_BIN,
+      resolveWindowsPowerShellBin(),
       ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', psScript],
       {
         input: plainBase64,
@@ -235,7 +244,7 @@ function unprotectWithWindowsDpapi(dpapiBase64: string): string {
 
   return runtime
     .execFile(
-      POWERSHELL_BIN,
+      resolveWindowsPowerShellBin(),
       ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', psScript],
       {
         input: dpapiBase64,

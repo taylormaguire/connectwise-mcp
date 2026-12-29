@@ -2,7 +2,7 @@
 
 [![npm version](https://img.shields.io/npm/v/connectwise-mcp.svg)](https://www.npmjs.com/package/connectwise-mcp)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
-[![Node.js >= 20](https://img.shields.io/badge/node-%3E%3D20.0.0-brightgreen.svg)](https://nodejs.org)
+[![Node.js >= 22.13](https://img.shields.io/badge/node-%3E%3D22.13.0-brightgreen.svg)](https://nodejs.org)
 [![CI](https://github.com/taylormaguire/connectwise-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/taylormaguire/connectwise-mcp/actions/workflows/ci.yml)
 [![Default Mode: Read-Only](https://img.shields.io/badge/Default%20Mode-Strictly%20Read--Only%20(GET)-2ea44f.svg)](#security-architecture)
 
@@ -29,7 +29,7 @@ An independent, free, open-source **Model Context Protocol (MCP)** server for **
 
 ## Quick Start (60 Seconds)
 
-Requires **Node.js `>= 20.0.0`**.
+Requires **Node.js `>= 22.13.0`**.
 
 ### Option 1: Install Globally via npm (Recommended)
 
@@ -601,7 +601,7 @@ npm test                                                    # Full offline mocke
 
 ### Community & Documentation Links
 
-- [CHANGELOG.md](./CHANGELOG.md) — Complete release history (`v1.2.0` – `v4.4.0`)
+- [CHANGELOG.md](./CHANGELOG.md) — Complete release history (`v1.2.0` – `v4.4.1`)
 - [SECURITY.md](./SECURITY.md) — Security architecture & private vulnerability reporting
 - [CONTRIBUTING.md](./CONTRIBUTING.md) — Contributor guidelines & CI invariants
 - [CODE_OF_CONDUCT.md](./CODE_OF_CONDUCT.md) — Community standards

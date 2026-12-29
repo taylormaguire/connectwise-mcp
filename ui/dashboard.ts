@@ -35,7 +35,7 @@ interface DashboardState {
     title: string;
     loading: boolean;
     error?: string;
-    kind?: 'ticket' | 'agreement' | 'company' | 'opportunity';
+    kind?: 'ticket' | 'agreement' | 'company' | 'opportunity' | 'project';
     data?: Record<string, any>;
   };
   drawerNoteText: string;
@@ -166,6 +166,17 @@ const WORKSPACE_GROUPS: WorkspaceGroup[] = [
       ['search', 'Search'],
     ],
   },
+];
+
+/** The vendor names cw_reconcile_subscriptions has keyword presets for, plus one without. */
+const RECON_VENDORS: Array<[string, string]> = [
+  ['pax8', 'Pax8'],
+  ['m365_gdap', 'Microsoft 365 (GDAP)'],
+  ['sentinelone', 'SentinelOne'],
+  ['huntress', 'Huntress'],
+  ['datto_cove', 'Datto / Cove backup'],
+  ['rmm_endpoints', 'RMM endpoints'],
+  ['custom', 'Other vendor'],
 ];
 
 const ALL_DASHBOARD_TABS: Array<[string, string]> = WORKSPACE_GROUPS.flatMap((g) => g.tabs);
@@ -302,7 +313,7 @@ const state: DashboardState = {
   },
 };
 
-const app = new App({ name: 'ConnectWise PSA Dashboard', version: '4.4.0' }, {});
+const app = new App({ name: 'ConnectWise PSA Dashboard', version: '4.4.1' }, {});
 let canSendMessage = false;
 let canUpdateContext = false;
 
@@ -2625,6 +2636,26 @@ function renderQbrPack(d: Record<string, any>): string {
   `;
 }
 
+/** Below a comparison it keeps the CSV that was used, so the next file or a correction can follow. */
+function reconciliationInput(): string {
+  return `
+      <div class="cw-card">
+        <div class="cw-card-title">
+          <span>Pax8 / Vendor Reconciliation Input</span>
+          <span class="cw-subtitle">Drag &amp; drop a vendor CSV or pair with Pax8 MCP in chat</span>
+        </div>
+        <div class="cw-dropzone" id="drop-recon-csv">
+          <span>Drop a <strong>.csv</strong> export here (Pax8, M365 GDAP, SentinelOne, Huntress, Datto/Cove, RMM)</span>
+          <label class="cw-btn cw-btn-sm" style="cursor:pointer">
+            Choose CSV File
+            <input type="file" id="f-recon-file" accept=".csv,.txt,text/csv" style="display:none" />
+          </label>
+        </div>
+        <textarea class="cw-textarea" id="f-recon-csv" placeholder="Or paste CSV here (headers: Company Name, Product Name, Quantity, Unit Cost) then click Reconcile…">${esc(state.filters.reconCsv)}</textarea>
+      </div>
+    `;
+}
+
 function renderLicenseReconciliation(d: Record<string, any>): string {
   const s = d.summary ?? {};
   const isDiff = d.mode === 'diff';
@@ -2644,20 +2675,7 @@ function renderLicenseReconciliation(d: Record<string, any>): string {
         ${kpiCard('Monthly Cost / Margin', fmtMoney(s.cwBaselineMonthlyCost), { sub: `Gross: ${fmtMoney(s.cwBaselineGrossMargin)}` })}
       </div>
 
-      <div class="cw-card">
-        <div class="cw-card-title">
-          <span>Pax8 / Vendor Reconciliation Input</span>
-          <span class="cw-subtitle">Drag &amp; drop a vendor CSV or pair with Pax8 MCP in chat</span>
-        </div>
-        <div class="cw-dropzone" id="drop-recon-csv">
-          <span>Drop a <strong>.csv</strong> export here (Pax8, M365 GDAP, SentinelOne, Huntress, Datto/Cove, RMM)</span>
-          <label class="cw-btn cw-btn-sm" style="cursor:pointer">
-            Choose CSV File
-            <input type="file" id="f-recon-file" accept=".csv,.txt,text/csv" style="display:none" />
-          </label>
-        </div>
-        <textarea class="cw-textarea" id="f-recon-csv" placeholder="Or paste CSV here (headers: Company Name, Product Name, Quantity, Unit Cost) then click Reconcile…">${esc(state.filters.reconCsv)}</textarea>
-      </div>
+      ${reconciliationInput()}
 
       <div class="cw-card">
         <div class="cw-card-title"><span>ConnectWise Active Recurring Additions Baseline (${rows.length})</span><span class="cw-subtitle">Click header to sort</span></div>
@@ -2744,6 +2762,8 @@ function renderLicenseReconciliation(d: Record<string, any>): string {
             </table></div>`
       }
     </div>
+
+    ${/* A single result in chat has no toolbar, so no Reconcile button either. */ state.standaloneMode ? '' : reconciliationInput()}
   `;
 }
 
@@ -3076,7 +3096,7 @@ function renderExecutiveBoardPack(d: Record<string, any>): string {
                 <thead><tr><th>Project</th><th>PM</th><th class="cw-num">Burn</th><th class="cw-num">Overdue</th></tr></thead>
                 <tbody>${projects
                   .map(
-                    (pr: any) => `<tr class="clickable" data-inspect-project="${esc(pr.projectId)}">
+                    (pr: any) => `<tr class="clickable" data-open-project="${esc(pr.projectId)}">
                     <td><strong>${esc(pr.companyName)}</strong> — ${esc(pr.name)}</td>
                     <td class="cw-mono">${esc(pr.manager)}</td>
                     <td class="cw-num">${fmtNum(pr.actualHours, 'h')}/${fmtNum(pr.budgetHours, 'h')}</td>
@@ -3165,7 +3185,7 @@ function renderProjectPortfolio(d: Record<string, any>): string {
                 ${rows
                   .slice(0, 80)
                   .map(
-                    (p: any) => `<tr class="clickable" data-inspect-project="${esc(p.projectId)}">
+                    (p: any) => `<tr class="clickable" data-open-project="${esc(p.projectId)}">
                     <td><span class="cw-badge ${p.tier === 'critical' ? 'cw-badge-danger' : p.tier === 'at_risk' ? 'cw-badge-warn' : 'cw-badge-success'}">${esc(p.tier)}</span></td>
                     <td><strong>${esc(p.companyName)}</strong></td>
                     <td>${esc(p.name)}</td>
@@ -3519,9 +3539,9 @@ function renderToolbar(): string {
     return `<div class="cw-toolbar">
       <label class="cw-field">Vendor
         <select class="cw-select" id="f-recon-vendor">
-          ${['pax8', 'microsoft365', 'ninjaone', 'datto', 'custom']
-            .map((v) => `<option value="${v}" ${state.filters.reconVendor === v ? 'selected' : ''}>${v.toUpperCase()}</option>`)
-            .join('')}
+          ${RECON_VENDORS.map(
+            ([v, label]) => `<option value="${v}" ${state.filters.reconVendor === v ? 'selected' : ''}>${label}</option>`
+          ).join('')}
         </select>
       </label>
       <input class="cw-input" id="f-company" type="text" placeholder="Optional company filter…" style="width:170px" value="${esc(state.filters.companyName)}" />
@@ -3903,6 +3923,8 @@ function renderDrawer(): string {
               .join('')
       }
     `;
+  } else if (dr.kind === 'project' && dr.data) {
+    bodyHtml = renderProjectOverview(dr.data);
   }
 
   return `
@@ -4815,6 +4837,40 @@ async function openOpportunityDrawer(opportunityId: number): Promise<void> {
   render();
 }
 
+/** For a single result in chat, which has no navigation to come back from the Project Health view. */
+async function openProjectDrawer(projectId: number): Promise<void> {
+  state.drawer = { title: `Project #${projectId}`, loading: true, kind: 'project' };
+  render();
+  try {
+    const res = await app.callServerTool({
+      name: 'cw_get_project_overview',
+      arguments: { projectId, includeNotes: false, includeTickets: true },
+    });
+    if (res.isError) {
+      state.drawer = {
+        title: `Project #${projectId}`,
+        loading: false,
+        error: (res.content as any)?.[0]?.text ?? 'Failed to load project',
+      };
+    } else {
+      const data = extractResultPayload(res);
+      state.drawer = {
+        title: `Project — ${data?.project?.name ?? `#${projectId}`}`,
+        loading: false,
+        kind: 'project',
+        data,
+      };
+    }
+  } catch (err) {
+    state.drawer = {
+      title: `Project #${projectId}`,
+      loading: false,
+      error: err instanceof Error ? err.message : String(err),
+    };
+  }
+  render();
+}
+
 async function runDiagnosticsAndFlush(): Promise<void> {
   try {
     const res = await app.callServerTool({
@@ -5066,6 +5122,7 @@ function bindEvents(): void {
 
   const handleCsvFile = (file: File | undefined) => {
     if (!file) return;
+    readToolbarInputs(); // Loading a file must not reset a vendor that was just picked
     if (file.size > 250_000) {
       state.error = `CSV file "${file.name}" exceeds 250 KB limit. Filter by company or split into smaller batches.`;
       render();
@@ -5344,7 +5401,9 @@ function bindEvents(): void {
   document.querySelectorAll<HTMLElement>('[data-open-project]').forEach((el) => {
     el.addEventListener('click', () => {
       const pid = el.dataset.openProject;
-      if (pid && !state.standaloneMode) {
+      if (pid && state.standaloneMode) {
+        void openProjectDrawer(Number.parseInt(pid, 10));
+      } else if (pid) {
         state.drawer = undefined;
         state.filters.projectId = pid;
         void loadTab('project_health');

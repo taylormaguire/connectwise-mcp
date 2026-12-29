@@ -13,8 +13,9 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { missingSqliteHint } from './config/node-version.js';
 
-const PACKAGE_VERSION = '4.4.0';
+const PACKAGE_VERSION = '4.4.1';
 
 const CLI_SUBCOMMANDS: Record<string, { script: string; prependArgs?: string[] }> = {
   'setup-credentials': { script: 'credentials.js', prependArgs: ['setup'] },
@@ -97,6 +98,8 @@ function maybeRunSubcommand(argv: string[]): boolean {
     console.error(`[connectwise-mcp] Failed to run "${first}": ${result.error.message}`);
     process.exit(1);
   }
+  const hint = missingSqliteHint();
+  if (result.status && hint) console.error(`[connectwise-mcp] ${hint}`);
   process.exit(result.status ?? 0);
 }
 
@@ -243,8 +246,9 @@ async function main(): Promise<void> {
 }
 
 main().catch((err) => {
+  const hint = missingSqliteHint();
   console.error(
-    `[connectwise-mcp] Fatal startup error: ${err instanceof Error ? err.message : String(err)}`
+    `[connectwise-mcp] Fatal startup error: ${err instanceof Error ? err.message : String(err)}${hint ? ` (${hint})` : ''}`
   );
   process.exit(1);
 });

@@ -2,6 +2,24 @@
 
 All notable changes to the ConnectWise PSA MCP Server (`connectwise-mcp`) are documented in this file.
 
+## [4.4.1] — 2026-12-29
+
+### Security
+- **Cross-Profile Rollback Isolation (`cw_rollback_write`):** Enforced strict profile matching (`record.profile === activeWriteProfile`) so an audit ID from one profile (e.g. `sandbox`) can never stage or execute an inverse `PATCH` against another profile.
+- **Webhook DNS-Rebinding / Private-IP SSRF Protection:** Added async `dns.promises.lookup(..., { all: true })` verification (`assertPublicDnsHost`) before outbound webhook `POST` requests, blocking domains resolving to private, loopback, link-local, CGNAT, or IPv6 ULA/mapped addresses.
+- **Streamable HTTP Request Body Cap (`413 Payload Too Large`):** Enforced a strict 1 MiB body limit across both `Content-Length` headers and chunked request streams to mitigate memory-exhaustion DoS, plus idle keep-alive cleanup on shutdown.
+- **Windows DPAPI Binary Path & Vault Containment:** Resolved PowerShell via absolute `%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe` to prevent PATH/CWD binary hijacking and added explicit vault directory containment checks.
+- **Symlink Guard Across `connectwise-mcp purge`:** Enforced `lstatSync` regular-file checks (refusing symlinks) on every purge target (`history.sqlite`, `-wal`/`-shm`, `profiles.json`, `audit.jsonl`, exports, and logs).
+- **Bounded Streaming Write Responses & CSP / CI Hardening:** Switched write-client response reading to a streaming 2 MiB bounded reader, added `base-uri 'none'; form-action 'none'; object-src 'none'` to QBR and Dashboard CSP headers, set minimal `permissions: { contents: read }` in GitHub Actions CI, added indirect prompt-injection warnings in server instructions & `SECURITY.md`, and resolved the transitive `hono` advisory (`npm audit` → 0 vulnerabilities).
+
+### Changed
+- **Node.js `>= 22.13.0` is now required** (was `>= 20.0.0`). The local SQLite store uses `node:sqlite`, which Node 20 lacks and Node 22.5–22.12 only offers behind a flag, so the server could not start there. `doctor` warns below 22.13, and a failed start names the version that is needed.
+
+### Fixed
+- **Dashboard project rows:** Clicking a project in Project Portfolio or in the Board Pack's Critical Projects opens its Project Health view. When the list was called straight from chat, project rows open in the side drawer, as tickets and agreements do.
+- **Reconciliation vendor list:** Offers the vendor names `cw_reconcile_subscriptions` has keyword presets for (`pax8`, `m365_gdap`, `sentinelone`, `huntress`, `datto_cove`, `rmm_endpoints`) with readable labels, plus "Other vendor". `microsoft365`, `ninjaone` and `datto` matched no preset.
+- **Reconciliation CSV input:** Stays available below a comparison, and loading a file no longer resets a vendor that was just picked.
+
 ## [4.4.0] — 2026-12-23
 
 ### Added

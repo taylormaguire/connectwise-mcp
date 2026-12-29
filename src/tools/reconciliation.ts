@@ -128,7 +128,8 @@ const PRODUCT_SYNONYMS = new Map<string, string[]>([
   ['automate', ['connectwise', 'rmm']],
 ]);
 
-const VENDOR_ORPHAN_PRESETS: Record<string, string[]> = {
+/** The dashboard's vendor list (RECON_VENDORS in ui/dashboard.ts) offers these names. */
+export const VENDOR_ORPHAN_PRESETS: Record<string, string[]> = {
   m365_gdap: ['microsoft', '365', 'm365', 'o365', 'exchange', 'defender', 'intune', 'copilot', 'visio', 'azure', 'teams'],
   sentinelone: ['sentinelone', 'sentinel', 's1', 'edr', 'mdr', 'endpoint security', 'vigilance'],
   huntress: ['huntress', 'edr', 'mdr', 'itdr', 'siem', 'sat', 'security awareness'],

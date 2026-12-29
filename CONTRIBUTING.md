@@ -14,7 +14,7 @@ Before opening a pull request, every change **must** uphold these non-negotiable
 
 ## Local Development Setup
 
-Requires **Node.js `>= 20.0.0`**.
+Requires **Node.js `>= 22.13.0`**.
 
 ```bash
 git clone https://github.com/taylormaguire/connectwise-mcp.git

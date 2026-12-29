@@ -56,10 +56,19 @@ export interface PurgeResult {
   totalBytesFreed: number;
 }
 
+function isRegularNonSymlinkFile(p: string): boolean {
+  try {
+    const st = fs.lstatSync(p);
+    return !st.isSymbolicLink() && st.isFile();
+  } catch {
+    return false;
+  }
+}
+
 function safeFileSize(p: string): number {
   try {
     const st = fs.lstatSync(p);
-    return st.isFile() ? st.size : 0;
+    return !st.isSymbolicLink() && st.isFile() ? st.size : 0;
   } catch {
     return 0;
   }
@@ -138,7 +147,7 @@ export function purgeLocalData(options: PurgeOptions = {}): PurgeResult {
   let wipedSqliteRows = 0;
   let totalBytesFreed = 0;
 
-  if (fs.existsSync(paths.dbPath)) {
+  if (isRegularNonSymlinkFile(paths.dbPath)) {
     if (cacheOnly) {
       targets.push({
         kind: 'sqlite-cache',
@@ -155,7 +164,7 @@ export function purgeLocalData(options: PurgeOptions = {}): PurgeResult {
       }
     } else {
       for (const candidate of [paths.dbPath, `${paths.dbPath}-wal`, `${paths.dbPath}-shm`]) {
-        if (fs.existsSync(candidate)) {
+        if (isRegularNonSymlinkFile(candidate)) {
           targets.push({
             kind: 'sqlite-db',
             path: candidate,
@@ -177,7 +186,7 @@ export function purgeLocalData(options: PurgeOptions = {}): PurgeResult {
         }
         for (const candidate of [paths.dbPath, `${paths.dbPath}-wal`, `${paths.dbPath}-shm`]) {
           try {
-            if (fs.existsSync(candidate)) {
+            if (isRegularNonSymlinkFile(candidate)) {
               const size = safeFileSize(candidate);
               fs.unlinkSync(candidate);
               deletedFiles.push(candidate);
@@ -191,7 +200,7 @@ export function purgeLocalData(options: PurgeOptions = {}): PurgeResult {
     }
   }
 
-  if (options.all && fs.existsSync(paths.profileIndexPath)) {
+  if (options.all && isRegularNonSymlinkFile(paths.profileIndexPath)) {
     const size = safeFileSize(paths.profileIndexPath);
     targets.push({ kind: 'profile-index', path: paths.profileIndexPath, bytes: size });
     if (!dryRun) {
@@ -235,7 +244,7 @@ export function purgeLocalData(options: PurgeOptions = {}): PurgeResult {
         }
       }
     }
-    if (paths.auditLogPath && fs.existsSync(paths.auditLogPath)) {
+    if (paths.auditLogPath && isRegularNonSymlinkFile(paths.auditLogPath)) {
       const size = safeFileSize(paths.auditLogPath);
       targets.push({ kind: 'log-file', path: paths.auditLogPath, bytes: size });
       if (!dryRun) {

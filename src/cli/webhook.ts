@@ -1,3 +1,4 @@
+import dns from 'node:dns/promises';
 import net from 'node:net';
 
 export interface WebhookAlertField {
@@ -231,10 +232,52 @@ export function buildWebhookBody(
   };
 }
 
+export type DnsLookupFn = (
+  hostname: string
+) => Promise<Array<{ address: string; family: number }>>;
+
+/**
+ * Resolves a webhook hostname via DNS and verifies that EVERY resolved A/AAAA address
+ * is publicly routable (blocks DNS-rebinding / nip.io / split-horizon private-IP SSRF).
+ */
+export async function assertPublicDnsHost(
+  hostname: string,
+  lookupImpl?: DnsLookupFn
+): Promise<void> {
+  const clean = hostname.replace(/^\[|\]$/g, '').toLowerCase();
+  if (net.isIP(clean)) {
+    if (isPrivateIp(clean)) {
+      throw new Error(`Refusing webhook IP "${clean}" (private/loopback/link-local address).`);
+    }
+    return;
+  }
+
+  let addresses: Array<{ address: string; family: number }>;
+  try {
+    addresses = lookupImpl
+      ? await lookupImpl(clean)
+      : await dns.lookup(clean, { all: true, verbatim: true });
+  } catch {
+    throw new Error(`Failed to resolve webhook hostname "${clean}" via DNS.`);
+  }
+
+  if (!Array.isArray(addresses) || addresses.length === 0) {
+    throw new Error(`Webhook hostname "${clean}" resolved to zero DNS addresses.`);
+  }
+
+  for (const rec of addresses) {
+    if (isPrivateIp(rec.address)) {
+      throw new Error(
+        `Refusing webhook host "${clean}": resolved to private/loopback/link-local IP "${rec.address}".`
+      );
+    }
+  }
+}
+
 export async function sendDigestWebhook(
   rawUrl: string,
   data: WebhookDigestPayload,
-  options?: { dryRun?: boolean; fetchImpl?: typeof fetch }
+  options?: { dryRun?: boolean; fetchImpl?: typeof fetch; lookupImpl?: DnsLookupFn }
 ): Promise<{
   provider: WebhookProvider;
   dryRun: boolean;
@@ -248,6 +291,8 @@ export async function sendDigestWebhook(
   if (options?.dryRun) {
     return { provider, dryRun: true, payload };
   }
+
+  await assertPublicDnsHost(url.hostname, options?.lookupImpl);
 
   const fetchFn = options?.fetchImpl ?? fetch;
   const res = await fetchFn(url.toString(), {

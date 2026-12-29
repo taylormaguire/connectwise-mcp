@@ -5,8 +5,10 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ConnectWiseReadOnlyClient } from '../src/api/client.js';
+import { ConnectWiseWriteClient, parseWriteScopes } from '../src/api/write-client.js';
 import { ConnectWiseCatalog } from '../src/catalog/index.js';
 import { purgeLocalData } from '../src/cli/purge.js';
+import { assertPublicDnsHost, sendDigestWebhook } from '../src/cli/webhook.js';
 import type { ConnectWiseConfig } from '../src/config/credentials.js';
 import {
   _setKeychainRuntimeForTests,
@@ -18,6 +20,7 @@ import {
 } from '../src/config/keychain.js';
 import { LocalInsightsStore } from '../src/storage/snapshots.js';
 import { createConnectWiseMcpServer } from '../src/tools/register.js';
+import { startHttpMcpServer } from '../src/transport/http.js';
 
 const MOCK_CONFIG: ConnectWiseConfig = {
   baseUrl: 'https://staging.myconnectwise.net/v4_6_release/apis/3.0',
@@ -95,6 +98,7 @@ describe('v4.4.0 — Cross-Platform Encrypted Vaults, Opt-In Ephemeral Mode, Ret
     expect(fs.existsSync(dpapiFile)).toBe(true);
     const onDisk = fs.readFileSync(dpapiFile, 'utf8');
     expect(onDisk).not.toContain('priv_demo_secret_5678');
+    expect(execCalls[0]!.file).toMatch(/System32\\WindowsPowerShell\\v1\.0\\powershell\.exe$/i);
     expect(execCalls[0]!.args.join(' ')).not.toContain('priv_demo_secret_5678');
 
     expect(listKeychainProfiles(true)).toEqual(['sandbox']);
@@ -239,7 +243,7 @@ describe('v4.4.0 — Cross-Platform Encrypted Vaults, Opt-In Ephemeral Mode, Ret
     const diag = parseToolText(
       await mcpClient.callTool({ name: 'cw_server_diagnostics', arguments: {} })
     );
-    expect(diag.version).toBe('4.4.0');
+    expect(diag.version).toBe('4.4.1');
     expect(diag.privacyControls.ephemeralMode).toBe(true);
     expect(diag.privacyControls.l2DiskCacheDisabled).toBe(true);
     expect(diag.localStore.dbPath).toBe(':memory:');
@@ -419,5 +423,140 @@ describe('v4.4.0 — Cross-Platform Encrypted Vaults, Opt-In Ephemeral Mode, Ret
     expect(fs.existsSync(path.join(exportDir, 'board-pack.html'))).toBe(false);
     expect(fs.existsSync(path.join(logsDir, 'snapshot.out.log'))).toBe(false);
     expect(fs.existsSync(auditLogPath)).toBe(false);
+  });
+
+  it('blocks cross-profile rollbacks, webhook DNS-rebinding SSRF, purge symlinks, and oversized HTTP bodies (>1 MiB)', async () => {
+    // 1. Cross-profile rollback rejection
+    const catalog = ConnectWiseCatalog.loadDefault();
+    const store = new LocalInsightsStore(':memory:');
+    const saved = store.recordWriteAudit({
+      timestamp: new Date().toISOString(),
+      profile: 'sandbox',
+      tool: 'cw_update_ticket',
+      scope: 'tickets',
+      method: 'PATCH',
+      path: '/service/tickets/123',
+      status: 'executed',
+      httpStatus: 200,
+      summary: 'Sandbox patch',
+      before: {
+        _rollback: {
+          routeTemplate: '/service/tickets/{id}',
+          pathParams: { id: 123 },
+          scope: 'tickets',
+          patchOps: [{ op: 'replace', path: '/status', value: { name: 'New' } }],
+        },
+      },
+    });
+    const prodConfig: ConnectWiseConfig = { ...MOCK_CONFIG, profile: 'production' };
+    const readClient = new ConnectWiseReadOnlyClient({
+      catalog,
+      configLoader: () => prodConfig,
+      fetchImpl: vi.fn() as unknown as typeof fetch,
+      persistentStore: store,
+    });
+    const writeClient = new ConnectWiseWriteClient({
+      scopes: parseWriteScopes('tickets'),
+      writeProfile: 'production',
+      configLoader: () => prodConfig,
+      fetchImpl: vi.fn() as unknown as typeof fetch,
+      defaultApiVersion: catalog.apiVersion,
+      store,
+    });
+    const { server } = createConnectWiseMcpServer({
+      catalog,
+      client: readClient,
+      writeClient,
+      store,
+    });
+    const mcpClient = new Client({ name: 'test-sec-regressions', version: '4.4.0' });
+    const [ct, st] = InMemoryTransport.createLinkedPair();
+    await Promise.all([server.connect(st), mcpClient.connect(ct)]);
+    cleanups.push(async () => {
+      await mcpClient.close();
+      await server.close();
+      store.close();
+    });
+
+    const crossRb = await mcpClient.callTool({
+      name: 'cw_rollback_write',
+      arguments: { auditId: saved.id! },
+    });
+    expect(crossRb.isError).toBe(true);
+    expect((crossRb.content as Array<{ text: string }>)[0]!.text).toMatch(/cross-profile rollback/i);
+
+    // 2. Webhook DNS SSRF guard blocks domains resolving to private/metadata IPs
+    await expect(
+      assertPublicDnsHost('metadata.evil.example', async () => [
+        { address: '169.254.169.254', family: 4 },
+      ])
+    ).rejects.toThrow(/private\/loopback\/link-local/i);
+
+    await expect(
+      sendDigestWebhook(
+        'https://rebind.evil.example/hook',
+        { title: 'Test', subtitle: 'Sub', fields: [] },
+        {
+          lookupImpl: async () => [{ address: '::ffff:127.0.0.1', family: 6 }],
+          fetchImpl: vi.fn() as unknown as typeof fetch,
+        }
+      )
+    ).rejects.toThrow(/private\/loopback\/link-local/i);
+
+    const okFetch = vi.fn(async () => new Response('ok', { status: 200 }));
+    const okRes = await sendDigestWebhook(
+      'https://hooks.slack.com/services/T00/B00/XXX',
+      { title: 'Test', subtitle: 'Sub', fields: [] },
+      {
+        lookupImpl: async () => [{ address: '54.230.1.1', family: 4 }],
+        fetchImpl: okFetch as unknown as typeof fetch,
+      }
+    );
+    expect(okRes.status).toBe(200);
+    expect(okFetch).toHaveBeenCalledTimes(1);
+
+    // 3. purgeLocalData refuses to follow or delete symlinks
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cw-purge-sym-'));
+    cleanups.push(() => fs.rmSync(tmpDir, { recursive: true, force: true }));
+    const victimFile = path.join(tmpDir, 'victim.txt');
+    const symDb = path.join(tmpDir, 'history.sqlite');
+    const symAudit = path.join(tmpDir, 'audit.jsonl');
+    fs.writeFileSync(victimFile, 'DO_NOT_DELETE');
+    fs.symlinkSync(victimFile, symDb);
+    fs.symlinkSync(victimFile, symAudit);
+
+    const symPurge = purgeLocalData({
+      all: true,
+      dbPath: symDb,
+      auditLogPath: symAudit,
+      exportDir: path.join(tmpDir, 'exports'),
+      logsDir: path.join(tmpDir, 'logs'),
+      profileIndexPath: path.join(tmpDir, 'profiles.json'),
+    });
+    expect(symPurge.deletedFiles).toHaveLength(0);
+    expect(fs.readFileSync(victimFile, 'utf8')).toBe('DO_NOT_DELETE');
+
+    // 4. Streamable HTTP rejects oversized Content-Length (> 1 MiB) with HTTP 413
+    const running = await startHttpMcpServer({
+      host: '127.0.0.1',
+      port: 0,
+      token: 'test-token-abcdefghijklmnopqrstuvwxyz',
+      catalog,
+      client: readClient,
+      store,
+      quiet: true,
+    });
+    cleanups.push(() => running.close());
+
+    const bigBody = 'x'.repeat(1024 * 1024 + 64);
+    const httpRes = await fetch(running.url, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${running.authToken}`,
+        'content-type': 'application/json',
+      },
+      body: bigBody,
+    });
+    expect(httpRes.status).toBe(413);
   });
 });

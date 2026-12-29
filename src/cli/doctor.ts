@@ -18,6 +18,7 @@ import { fileURLToPath } from 'node:url';
 import { ConnectWiseReadOnlyClient } from '../api/client.js';
 import { ConnectWiseCatalog } from '../catalog/index.js';
 import { inspectCredentialStatus, loadConfig } from '../config/credentials.js';
+import { isSupportedNode, MIN_NODE_VERSION } from '../config/node-version.js';
 
 export interface PermissionProbe {
   domain: string;
@@ -106,8 +107,10 @@ async function main(): Promise<void> {
   console.log('\nConnectWise PSA Read-Only MCP — Doctor\n');
 
   // 1. Environment & build checks
-  const nodeMajor = Number.parseInt(process.versions.node.split('.')[0] ?? '0', 10);
-  console.log(`[${nodeMajor >= 20 ? 'OK' : 'WARN'}] Node.js runtime: v${process.versions.node}`);
+  const nodeOk = isSupportedNode();
+  console.log(
+    `[${nodeOk ? 'OK' : 'WARN'}] Node.js runtime: v${process.versions.node}${nodeOk ? '' : ` (${MIN_NODE_VERSION} or newer is needed)`}`
+  );
   console.log(
     `[${fs.existsSync(distIndex) ? 'OK' : 'WARN'}] Built entrypoint: ${distIndex}${fs.existsSync(distIndex) ? '' : ' (run "npm run build")'}`
   );

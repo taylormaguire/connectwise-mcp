@@ -132,6 +132,13 @@ export function registerWriteTools(
         if (!record) {
           throw new Error(`Write audit record #${args.auditId} not found in local SQLite store.`);
         }
+        const activeWriteProfile = writeClient.getStatus().writeProfile;
+        if (record.profile !== activeWriteProfile) {
+          throw new Error(
+            `Refusing cross-profile rollback: Audit #${args.auditId} belongs to profile "${record.profile}", ` +
+              `not active write profile "${activeWriteProfile}".`
+          );
+        }
         if (record.status !== 'executed' || record.method !== 'PATCH') {
           throw new Error(
             `Audit #${args.auditId} (${record.method}, status="${record.status}") cannot be auto-rolled back. Only executed PATCH operations support deterministic inverse rollback.`

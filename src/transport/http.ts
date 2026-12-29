@@ -225,6 +225,7 @@ export async function startHttpMcpServer(
 
   let activeStreams = 0;
   const MAX_CONCURRENT_REQUESTS = 50;
+  const MAX_HTTP_BODY_BYTES = 1 * 1024 * 1024; // 1 MiB DoS cap on incoming MCP requests
   let allowedHosts = buildAllowedHosts(host, port);
 
   const handleHttpRequest = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
@@ -301,6 +302,73 @@ export async function startHttpMcpServer(
         return;
       }
 
+      // Enforce 1 MiB request body cap (both Content-Length header and streaming chunk byte guard)
+      const declaredLen = Number.parseInt(req.headers['content-length'] ?? '', 10);
+      if (Number.isFinite(declaredLen) && declaredLen > MAX_HTTP_BODY_BYTES) {
+        res.writeHead(413, { 'content-type': 'application/json', connection: 'close' });
+        res.end(
+          JSON.stringify({
+            error: `Request body exceeds maximum allowed size (${MAX_HTTP_BODY_BYTES} bytes).`,
+          })
+        );
+        req.resume();
+        return;
+      }
+
+      let parsedPostBody: unknown = undefined;
+      if (req.method === 'POST') {
+        const chunks: Buffer[] = [];
+        let receivedBytes = 0;
+        let tooLarge = false;
+        await new Promise<void>((resolve, reject) => {
+          req.on('data', (chunk: Buffer | string) => {
+            const buf = typeof chunk === 'string' ? Buffer.from(chunk, 'utf8') : chunk;
+            receivedBytes += buf.length;
+            if (receivedBytes > MAX_HTTP_BODY_BYTES) {
+              tooLarge = true;
+              req.destroy();
+              resolve();
+              return;
+            }
+            chunks.push(buf);
+          });
+          req.once('end', () => resolve());
+          req.once('error', (e) => {
+            if (tooLarge) resolve();
+            else reject(e);
+          });
+        });
+
+        if (tooLarge) {
+          if (!res.headersSent) {
+            res.writeHead(413, { 'content-type': 'application/json', connection: 'close' });
+            res.end(
+              JSON.stringify({
+                error: `Request body exceeds maximum allowed size (${MAX_HTTP_BODY_BYTES} bytes).`,
+              })
+            );
+          }
+          return;
+        }
+
+        const rawBody = Buffer.concat(chunks).toString('utf8').trim();
+        if (rawBody) {
+          try {
+            parsedPostBody = JSON.parse(rawBody);
+          } catch {
+            res.writeHead(400, { 'content-type': 'application/json' });
+            res.end(
+              JSON.stringify({
+                jsonrpc: '2.0',
+                error: { code: -32700, message: 'Parse error: Invalid JSON' },
+                id: null,
+              })
+            );
+            return;
+          }
+        }
+      }
+
       if (activeStreams >= MAX_CONCURRENT_REQUESTS) {
         res.writeHead(503, { 'content-type': 'application/json', 'retry-after': '2' });
         res.end(JSON.stringify({ error: 'Server busy: max concurrent requests exceeded' }));
@@ -340,7 +408,7 @@ export async function startHttpMcpServer(
       res.on('finish', cleanup);
 
       await server.connect(transport);
-      await transport.handleRequest(req, res);
+      await transport.handleRequest(req, res, parsedPostBody);
     } catch (err) {
       if (!options.quiet) {
         const msg = redactSecrets(err instanceof Error ? err.message : String(err));
@@ -428,6 +496,7 @@ export async function startHttpMcpServer(
           if (err) reject(err);
           else resolve();
         });
+        httpServer.closeIdleConnections?.();
       }),
   };
 }

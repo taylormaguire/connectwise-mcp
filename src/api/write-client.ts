@@ -184,6 +184,30 @@ const MAX_PENDING_PLANS = 100;
 const DEFAULT_PLAN_TTL_MS = 5 * 60_000; // 5 minutes
 const MAX_RESPONSE_BYTES = 2 * 1024 * 1024; // 2 MiB
 
+async function readBoundedWriteResponse(response: Response, maxBytes: number): Promise<string> {
+  if (!response.body) return '';
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder('utf-8');
+  let total = 0;
+  let text = '';
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => {});
+        throw new Error(`ConnectWise write response exceeded ${maxBytes} byte limit.`);
+      }
+      text += decoder.decode(value, { stream: true });
+    }
+    text += decoder.decode();
+    return text;
+  } finally {
+    reader.releaseLock();
+  }
+}
+
 function canonicalJsonHash(value: unknown): string {
   const normalize = (v: unknown): unknown => {
     if (Array.isArray(v)) return v.map(normalize);
@@ -566,10 +590,7 @@ export class ConnectWiseWriteClient {
       throw new Error(errMsg);
     }
 
-    const rawBody = await response.text();
-    if (rawBody.length > MAX_RESPONSE_BYTES) {
-      throw new Error(`ConnectWise write response exceeded ${MAX_RESPONSE_BYTES} byte limit.`);
-    }
+    const rawBody = await readBoundedWriteResponse(response, MAX_RESPONSE_BYTES);
 
     if (!response.ok) {
       const errMsg = redactSecrets(
