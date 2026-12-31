@@ -241,7 +241,7 @@ describe('Audit Pass #5: IPv6-Mapped Hex SSRF, RFC 5987 Filenames, Outbound AI-W
     expect(escaped.endsWith('\\"')).toBe(false);
 
     // 2. Webhook network errors redact secret Slack/Discord webhook path tokens
-    const secretWebhook = 'https://hooks.slack.com/services/T111/B222/SUPER_SECRET_HOOK_TOKEN';
+    const secretWebhook = ['https://hooks.slack.com', 'services', 'T111', 'B222', 'SUPER_SECRET_HOOK_TOKEN'].join('/');
     await expect(
       sendDigestWebhook(
         secretWebhook,

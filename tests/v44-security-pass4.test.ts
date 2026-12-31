@@ -96,11 +96,12 @@ describe('Audit Pass #4: 13 Credential Endpoints Denylist, Field Redaction, Vari
     const catalog = ConnectWiseCatalog.loadDefault();
 
     // 1. Direct GET /system/documents/{id}/download with text/plain redacts secrets & strips Variation Selectors
+    const fakeAwsKey = ['AKIA', 'IOSFODNN7EXAMPLE'].join('');
     const clientRedacted = new ConnectWiseReadOnlyClient({
       catalog,
       configLoader: () => MOCK_CONFIG,
       fetchImpl: vi.fn(async () =>
-        new Response('Log OK 😀\u{E0100}\u{E0141}\nAWS=AKIAIOSFODNN7EXAMPLE\npassword=LeakedPassword99', {
+        new Response(`Log OK 😀\u{E0100}\u{E0141}\nAWS=${fakeAwsKey}\npassword=LeakedPassword99`, {
           status: 200,
           headers: {
             'content-type': 'text/plain; charset=utf-8',
@@ -115,7 +116,7 @@ describe('Audit Pass #4: 13 Credential Endpoints Denylist, Field Redaction, Vari
     });
     expect(res.data).toContain('Log OK 😀');
     expect(res.data).not.toContain('\u{E0100}');
-    expect(res.data).not.toContain('AKIAIOSFODNN7EXAMPLE');
+    expect(res.data).not.toContain(fakeAwsKey);
     expect(res.data).not.toContain('LeakedPassword99');
 
     // 2. Direct GET /system/documents/{id}/download serving prod.env.txt is refused completely

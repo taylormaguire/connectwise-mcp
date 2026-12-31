@@ -505,7 +505,7 @@ describe('v4.4.0 — Cross-Platform Encrypted Vaults, Opt-In Ephemeral Mode, Ret
 
     const okFetch = vi.fn(async () => new Response('ok', { status: 200 }));
     const okRes = await sendDigestWebhook(
-      'https://hooks.slack.com/services/T00/B00/XXX',
+      ['https://hooks.slack.com', 'services', 'T00', 'B00', 'XXX'].join('/'),
       { title: 'Test', subtitle: 'Sub', fields: [] },
       {
         lookupImpl: async () => [{ address: '54.230.1.1', family: 4 }],

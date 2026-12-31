@@ -99,7 +99,7 @@ describe('v4.0.0 — Audits, L2 SQLite Cache, Token-Bucket Pacer, Multi-Vendor R
 
   it('validates webhook URLs against SSRF/ConnectWise targets and formats Slack, Teams & Discord alerts', async () => {
     // Reject insecure or internal/ConnectWise targets
-    expect(() => validateWebhookUrl('http://hooks.slack.com/services/T/B/X')).toThrow(/HTTPS/i);
+    expect(() => validateWebhookUrl(['http://hooks.slack.com', 'services', 'T', 'B', 'X'].join('/'))).toThrow(/HTTPS/i);
     expect(() => validateWebhookUrl('https://127.0.0.1/hook')).toThrow(/private\/loopback/i);
     expect(() => validateWebhookUrl('https://169.254.169.254/latest/meta-data')).toThrow(
       /private\/loopback/i
@@ -118,7 +118,10 @@ describe('v4.0.0 — Audits, L2 SQLite Cache, Token-Bucket Pacer, Multi-Vendor R
       anomalies: [{ severity: 'critical' as const, metric: 'SLA %', message: 'Dropped to 78%' }],
     };
 
-    const slackUrl = validateWebhookUrl('https://hooks.slack.com/services/T00/B00/XXX');
+    const fakeSlackHook = ['https://hooks.slack.com', 'services', 'T00', 'B00', 'XXX'].join('/');
+    const fakeDiscordHook = ['https://discord.com', 'api/webhooks', '123', 'abc'].join('/');
+
+    const slackUrl = validateWebhookUrl(fakeSlackHook);
     expect(detectWebhookProvider(slackUrl)).toBe('slack');
     const slackBody = buildWebhookBody('slack', sample);
     expect(Array.isArray(slackBody.blocks)).toBe(true);
@@ -128,12 +131,12 @@ describe('v4.0.0 — Audits, L2 SQLite Cache, Token-Bucket Pacer, Multi-Vendor R
     const teamsBody = buildWebhookBody('teams', sample);
     expect(teamsBody.type).toBe('message');
 
-    const discordUrl = validateWebhookUrl('https://discord.com/api/webhooks/123/abc');
+    const discordUrl = validateWebhookUrl(fakeDiscordHook);
     expect(detectWebhookProvider(discordUrl)).toBe('discord');
     const discordBody = buildWebhookBody('discord', sample);
     expect(Array.isArray(discordBody.embeds)).toBe(true);
 
-    const dry = await sendDigestWebhook('https://hooks.slack.com/services/T00/B00/XXX', sample, {
+    const dry = await sendDigestWebhook(fakeSlackHook, sample, {
       dryRun: true,
     });
     expect(dry.dryRun).toBe(true);

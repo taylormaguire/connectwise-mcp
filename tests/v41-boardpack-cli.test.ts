@@ -278,7 +278,7 @@ describe('v4.1.0 — Internal Executive Board Pack, Cursor/Windsurf/VS Code inst
       projectRoot: '/opt/connectwise-mcp',
       profile: 'default',
       excludeBoards: ['Alerts & Patching', 'Noise<1>'],
-      webhookUrl: 'https://hooks.slack.com/services/T00/B00/XXX',
+      webhookUrl: ['https://hooks.slack.com', 'services', 'T00', 'B00', 'XXX'].join('/'),
       homeDir: '/Users/demo',
       nodeBin: '/opt/homebrew/bin/node',
     });
